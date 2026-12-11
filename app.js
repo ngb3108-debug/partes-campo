@@ -614,7 +614,9 @@ function pestañaProgramacion(c, p, editable) {
         <div style="flex:1.6"><label>Actividad</label><select data-c="actividad">${opcionesAct(it.actividad)}</select></div>
       </div>
       ${a && a.por_patas ? `<label>Patas a intervenir</label><div class="patas-chips">${PATAS.map((k) =>
-        `<label class="chk chip-pata"><input type="checkbox" data-pata="${k}" ${(it.patas || []).includes(k) ? "checked" : ""}> ${k}</label>`).join("")}</div>` : ""}
+        `<label class="chk chip-pata"><input type="checkbox" data-pata="${k}" ${(it.patas || []).includes(k) ? "checked" : ""}> ${k}</label>`).join("")}</div>
+        <label>Avance que se espera alcanzar en esas patas (%)</label>
+        <input data-c="meta" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(it.meta ?? 100)}">` : ""}
       <div class="fila">
         <div><label>Metrado prog. ${a && a.unidad ? `(${esc(a.unidad)})` : ""}</label><input data-c="metrado" type="number" inputmode="decimal" step="any" min="0" value="${esc(it.metrado ?? "")}"></div>
         <div><label>Personal (cant.)</label><input data-c="personal" type="number" inputmode="numeric" min="0" value="${esc(it.personal ?? "")}"></div>

@@ -1,5 +1,5 @@
 // Guarda la interfaz para que abra rápido. Siempre pide la versión nueva al servidor primero.
-const CACHE = "partes-v3-1";
+const CACHE = "partes-v4";
 const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./config.js", "./icon-192.png", "./manifest.webmanifest"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))));
