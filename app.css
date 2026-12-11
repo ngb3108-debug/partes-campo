@@ -72,3 +72,15 @@ button.mini { width: auto; display: inline-block; padding: 8px 12px; font-size: 
 .logo .torre { font-size: 54px; }
 .vacio { text-align: center; color: var(--suave); padding: 30px 10px; }
 .gps { font-size: 13px; color: var(--suave); margin-top: 8px; }
+.patas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pata { border: 1px solid var(--borde); border-radius: 10px; padding: 8px; background: #fafbfc; }
+.pata.activa { border-color: var(--ambar); background: #fff8e6; }
+.pata input[type=number] { margin-top: 6px; padding: 10px; }
+.pata input[type=number]:disabled { background: #eef1f4; color: var(--suave); }
+label.chk { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--texto); font-size: 15px; }
+label.chk input { width: 20px; height: 20px; }
+.patas-chips { display: flex; gap: 8px; }
+.chip-pata { border: 1px solid var(--borde); border-radius: 10px; padding: 8px 12px; background: #fff; }
+input[readonly] { background: #eef1f4; }
+.foto .pata-chip { position: absolute; left: 4px; top: 4px; font-size: 11px; background: var(--ambar); color: #1b1300; }
+#selPata { margin-bottom: 4px; }

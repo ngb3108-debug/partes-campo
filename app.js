@@ -19,6 +19,31 @@ const ahoraLocal = () => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 };
 
+const PATAS = ["A", "B", "C", "D"];
+const fechaDMY = (iso) => iso ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}` : "";
+
+// Convierte latitud/longitud (WGS84) a coordenadas UTM. Zona automática según la longitud.
+function aUTM(lat, lon) {
+  const a = 6378137, f = 1 / 298.257223563, k0 = 0.9996;
+  const e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+  const zona = Math.floor((lon + 180) / 6) + 1;
+  const lon0 = ((zona - 1) * 6 - 180 + 3) * Math.PI / 180;
+  const φ = lat * Math.PI / 180, λ = lon * Math.PI / 180;
+  const N = a / Math.sqrt(1 - e2 * Math.sin(φ) ** 2);
+  const T = Math.tan(φ) ** 2, C = ep2 * Math.cos(φ) ** 2, A = Math.cos(φ) * (λ - lon0);
+  const M = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * φ
+    - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * φ)
+    + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * φ)
+    - (35 * e2 ** 3 / 3072) * Math.sin(6 * φ));
+  const este = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T ** 2 + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000;
+  let norte = k0 * (M + N * Math.tan(φ) * (A ** 2 / 2 + (5 - T + 9 * C + 4 * C ** 2) * A ** 4 / 24
+    + (61 - 58 * T + T ** 2 + 600 * C - 330 * ep2) * A ** 6 / 720));
+  if (lat < 0) norte += 10000000;
+  const E = Math.round(este * 100) / 100, Nn = Math.round(norte * 100) / 100;
+  return { zona: `${zona}${lat < 0 ? "S" : "N"}`, este: E, norte: Nn,
+    texto: `UTM WGS84 Zona ${zona} ${lat < 0 ? "Sur" : "Norte"} · E ${E.toFixed(2)} · N ${Nn.toFixed(2)}` };
+}
+
 function aviso(msg, esError = false) {
   const a = document.getElementById("aviso");
   a.textContent = msg;
@@ -76,7 +101,8 @@ document.getElementById("btnMenu").onclick = async () => {
 function pedirGPS() {
   if (!navigator.geolocation) return Promise.resolve(null);
   return new Promise((ok) => navigator.geolocation.getCurrentPosition(
-    (p) => { S.gps = { lat: p.coords.latitude, lon: p.coords.longitude, prec: Math.round(p.coords.accuracy) }; ok(S.gps); },
+    (p) => { S.gps = { lat: p.coords.latitude, lon: p.coords.longitude, prec: Math.round(p.coords.accuracy) };
+             S.gps.utm = aUTM(S.gps.lat, S.gps.lon); ok(S.gps); },
     () => ok(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
 }
 
@@ -176,7 +202,8 @@ async function vParte(id, pestaña) {
   try { p = (await api("verParte", { id })).parte; } catch (e) { aviso(e.message, true); return; }
   const editable = p.estado === "Borrador";
   barra(fechaLarga(p.fecha), p.codigo);
-  const tabs = [["actividades", `Actividades (${p.registros.length})`], ["recursos", "Personal y equipos"], ["cabecera", "Clima e incidencias"]];
+  const tabs = [["actividades", `Actividades (${p.registros.length})`], ["programacion", `Programación (${p.programacion.length})`],
+    ["recursos", "Personal y equipos"], ["cabecera", "Clima e incidencias"]];
   $app.innerHTML = `
     <div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${k === pestaña ? "activo" : ""}">${t}</button>`).join("")}</div>
     ${editable ? "" : `<div class="tarjeta suave">Este parte ya fue <b>${esc(p.estado.toLowerCase())}</b>; solo se puede consultar.</div>`}
@@ -187,10 +214,12 @@ async function vParte(id, pestaña) {
   if (pestaña === "actividades") pestañaActividades(c, p, editable);
   if (pestaña === "recursos") pestañaRecursos(c, p, editable);
   if (pestaña === "cabecera") pestañaCabecera(c, p, editable);
+  if (pestaña === "programacion") pestañaProgramacion(c, p, editable);
   const env = document.getElementById("enviar");
   if (env) env.onclick = async () => {
     if (!p.registros.length) return aviso("Agrega al menos una actividad.", true);
     if (!p.personal.length && !confirm("No registraste personal. ¿Enviar de todas formas?")) return;
+    if (!p.programacion.length && !confirm("No registraste la programación de mañana. ¿Enviar de todas formas?")) return;
     if (!confirm("¿Enviar el parte? Ya no podrás modificarlo.")) return;
     env.disabled = true; env.textContent = "Enviando…";
     try { await api("enviar", { id }); aviso("Parte enviado ✔"); history.back(); }
@@ -204,6 +233,7 @@ function pestañaActividades(c, p, editable) {
       <div class="tarjeta click" data-r="${r.id}">
         <div class="entre"><strong>${esc(r.torre)} · ${esc(r.actividad)}</strong></div>
         <div class="suave">${esc(r.disciplina)} · ${r.metrado ?? 0} ${esc(r.unidad || "")}${r.avance_pct != null ? ` · ${r.avance_pct}% avance` : ""}</div>
+        ${r.patas_hoy && r.patas_hoy.length ? `<div class="suave">Patas trabajadas hoy: ${esc(r.patas_hoy.join(", "))}</div>` : ""}
         <div class="suave">📷 ${r.fotos.length} foto(s)</div>
       </div>`).join("") +
     (editable ? `<button class="btn" id="agregar" style="margin-bottom:70px">+ Agregar actividad</button>` : "");
@@ -269,7 +299,7 @@ function vActividad(parteId, reg, editable) {
   let disc = r.disciplina || disciplinas[0];
   let registroId = r.id || null;
   let fotos = (r.fotos || []).map((f) => ({ ...f, src: MINIS[f.id] || "" }));
-  barra(reg ? `${r.torre} · ${r.act_codigo}` : "Nueva actividad", S.yo.nombre);
+  barra(reg ? `${r.torre} · ${r.actividad}` : "Nueva actividad", S.yo.nombre);
 
   $app.innerHTML = `
     <div class="tarjeta">
@@ -283,11 +313,22 @@ function vActividad(parteId, reg, editable) {
         <div><label>Metrado del día <span id="uni"></span></label><input id="metrado" type="number" inputmode="decimal" step="any" min="0" value="${esc(r.metrado ?? "")}"></div>
         <div><label>% avance acumulado</label><input id="avance" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(r.avance_pct ?? "")}"></div>
       </div>
+      <div id="bloquePatas" hidden>
+        <label>Avance por patas (% acumulado) — marca las patas trabajadas hoy</label>
+        <div class="patas">${PATAS.map((k) => `
+          <div class="pata" data-k="${k}">
+            <label class="chk"><input type="checkbox" data-hoy="${k}"> Pata ${k}</label>
+            <input type="number" inputmode="decimal" min="0" max="100" step="any" data-pct="${k}" placeholder="%">
+          </div>`).join("")}</div>
+        <div class="suave" id="previo"></div>
+      </div>
       <label>Comentario</label><textarea id="coment" placeholder="Detalle del trabajo, frente, restricciones…">${esc(r.comentario || "")}</textarea>
       <div class="gps" id="gps">📍 Obteniendo ubicación…</div>
     </div>
     <div class="tarjeta">
       <div class="entre"><h2 style="margin:0">Fotos</h2><span class="suave" id="nfotos"></span></div>
+      <div id="selPata" hidden><label>¿De qué pata es la foto?</label><div class="segmento" id="pataFoto"></div>
+        <p class="suave" id="pataAyuda" style="margin:6px 0 0"></p></div>
       <div class="fotos" id="fotos"></div>
       ${editable ? `<input type="file" id="cam" accept="image/*" capture="environment" hidden>
         <input type="file" id="gal" accept="image/*" multiple hidden>
@@ -303,20 +344,90 @@ function vActividad(parteId, reg, editable) {
     document.querySelectorAll("#disc button").forEach((b) => b.classList.toggle("activo", b.dataset.d === disc));
     const lista = acts.filter((a) => a.disciplina === disc);
     selAct.innerHTML = `<option value="">— Elegir actividad —</option>` +
-      lista.map((a) => `<option value="${esc(a.codigo)}" ${a.codigo === r.act_codigo ? "selected" : ""}>${esc(a.codigo)} · ${esc(a.nombre)}</option>`).join("");
+      lista.map((a) => `<option value="${esc(a.codigo)}" ${a.codigo === r.act_codigo ? "selected" : ""}>${esc(a.nombre)}</option>`).join("");
     pintarUnidad();
   };
   const pintarUnidad = () => {
     const a = acts.find((x) => x.codigo === selAct.value);
     document.getElementById("uni").textContent = a && a.unidad ? `(${a.unidad})` : "";
+    configurarPatas(a);
   };
+  // ---- avance por patas
+  let previo = null, consultaPrevio = 0, claveActual = null;
+  const bloque = document.getElementById("bloquePatas");
+  const inpAvance = document.getElementById("avance");
+  let pataFoto = null;
+  const pintarSelPata = () => {
+    const sel = document.getElementById("selPata");
+    if (!sel) return;
+    sel.hidden = bloque.hidden;
+    if (bloque.hidden) { pataFoto = null; return; }
+    const hoy = PATAS.filter((k) => bloque.querySelector(`[data-hoy="${k}"]`).checked);
+    if (!hoy.includes(pataFoto)) pataFoto = hoy.length === 1 ? hoy[0] : null;
+    document.getElementById("pataFoto").innerHTML = hoy.map((k) =>
+      `<button type="button" data-pf="${k}" class="${k === pataFoto ? "activo" : ""}">Pata ${k}</button>`).join("");
+    document.getElementById("pataAyuda").textContent = !hoy.length ? "Primero marca arriba las patas trabajadas hoy."
+      : pataFoto ? `Las fotos se guardarán como Pata ${pataFoto}.` : "Toca la pata antes de tomar la foto.";
+    document.querySelectorAll("[data-pf]").forEach((b) => (b.onclick = () => { pataFoto = b.dataset.pf; pintarSelPata(); }));
+  };
+  const recalcular = () => {
+    pintarSelPata();
+    if (bloque.hidden) return;
+    const vals = PATAS.map((k) => Number(bloque.querySelector(`[data-pct="${k}"]`).value) || 0);
+    inpAvance.value = Math.round(vals.reduce((x, y) => x + y, 0) / PATAS.length * 10) / 10;
+  };
+  const marcarPata = (k) => {
+    const hoyChk = bloque.querySelector(`[data-hoy="${k}"]`), pct = bloque.querySelector(`[data-pct="${k}"]`);
+    pct.disabled = !hoyChk.checked || !editable;
+    pct.closest(".pata").classList.toggle("activa", hoyChk.checked);
+    if (!hoyChk.checked) pct.value = previo && previo.patas[k] != null ? previo.patas[k] : (r.patas && r.patas[k] != null && !(r.patas_hoy || []).includes(k) ? r.patas[k] : "");
+    recalcular();
+  };
+  PATAS.forEach((k) => {
+    bloque.querySelector(`[data-hoy="${k}"]`).onchange = () => { marcarPata(k); if (bloque.querySelector(`[data-hoy="${k}"]`).checked) bloque.querySelector(`[data-pct="${k}"]`).focus(); };
+    bloque.querySelector(`[data-pct="${k}"]`).oninput = (e) => { if (Number(e.target.value) > 100) e.target.value = 100; recalcular(); };
+  });
+  async function configurarPatas(a) {
+    const conPatas = !!(a && a.por_patas);
+    bloque.hidden = !conPatas;
+    inpAvance.readOnly = conPatas;
+    inpAvance.title = conPatas ? "Se calcula con el promedio de las 4 patas" : "";
+    if (!conPatas) { claveActual = null; pintarSelPata(); return; }
+    const torreSel = document.getElementById("torre").value.trim().toUpperCase();
+    if (claveActual === torreSel + "|" + a.codigo) return;  // misma torre y actividad: no tocar lo ya marcado
+    claveActual = torreSel + "|" + a.codigo;
+    // valores actuales del registro (si se está editando)
+    PATAS.forEach((k) => {
+      const hoyChk = bloque.querySelector(`[data-hoy="${k}"]`);
+      hoyChk.checked = a.codigo === r.act_codigo && (r.patas_hoy || []).includes(k);
+      bloque.querySelector(`[data-pct="${k}"]`).value = a.codigo === r.act_codigo && r.patas && r.patas[k] != null ? r.patas[k] : "";
+      hoyChk.disabled = !editable;
+    });
+    const torre = document.getElementById("torre").value.trim().toUpperCase();
+    const prev = document.getElementById("previo");
+    previo = null;
+    const turno = ++consultaPrevio;  // descarta respuestas viejas si el usuario cambia rápido de torre o actividad
+    if (torre) {
+      prev.textContent = "Buscando avance anterior…";
+      let res = null;
+      try { res = await api("avancePrevio", { torre, actividad: a.codigo, excluir: registroId }); } catch { res = null; }
+      if (turno !== consultaPrevio) return;
+      previo = res;
+      const conPatas = previo && PATAS.some((k) => previo.patas[k] != null);
+      prev.textContent = !previo || !previo.fecha ? "Sin avance anterior para esta torre y actividad."
+        : conPatas ? `Último avance (${fechaDMY(previo.fecha)}): ` + PATAS.map((k) => `${k} ${previo.patas[k] ?? 0}%`).join(" · ")
+        : `Último avance (${fechaDMY(previo.fecha)}): ${previo.avance ?? 0}% total, sin detalle por patas.`;
+    } else prev.textContent = "Elige la torre para ver el avance anterior.";
+    PATAS.forEach(marcarPata);
+  }
+  document.getElementById("torre").addEventListener("change", () => pintarUnidad());
   document.querySelectorAll("#disc button").forEach((b) => (b.onclick = () => { disc = b.dataset.d; pintarDisc(); }));
   selAct.onchange = pintarUnidad;
   pintarDisc();
 
   pedirGPS().then((g) => {
     const el = document.getElementById("gps");
-    if (el) el.textContent = g ? `📍 ${g.lat.toFixed(6)}, ${g.lon.toFixed(6)} (±${g.prec} m)` : "📍 Sin ubicación (activa el GPS y da permiso al navegador)";
+    if (el) el.textContent = g ? `📍 ${g.utm.texto} (±${g.prec} m)` : "📍 Sin ubicación (activa el GPS y da permiso al navegador)";
   });
 
   const datos = () => {
@@ -327,7 +438,11 @@ function vActividad(parteId, reg, editable) {
       cuerpo: {
         torre: torre?.codigo, actividad: selAct.value,
         metrado: document.getElementById("metrado").value, avance_pct: document.getElementById("avance").value,
-        comentario: document.getElementById("coment").value, lat: S.gps?.lat, lon: S.gps?.lon,
+        comentario: document.getElementById("coment").value, lat: S.gps?.lat, lon: S.gps?.lon, utm: S.gps?.utm,
+        ...(bloque.hidden ? {} : {
+          patas: Object.fromEntries(PATAS.map((k) => [k, bloque.querySelector(`[data-pct="${k}"]`).value])),
+          patas_hoy: PATAS.filter((k) => bloque.querySelector(`[data-hoy="${k}"]`).checked),
+        }),
       },
     };
   };
@@ -336,6 +451,8 @@ function vActividad(parteId, reg, editable) {
     const d = datos();
     if (!d.torre) throw new Error("Elige una torre válida de la lista.");
     if (!d.actividad) throw new Error("Elige la actividad.");
+    if (d.cuerpo.patas_hoy && !d.cuerpo.patas_hoy.length) throw new Error("Marca al menos una pata trabajada hoy.");
+    if (d.cuerpo.patas_hoy && d.cuerpo.patas_hoy.some((k) => d.cuerpo.patas[k] === "")) throw new Error("Escribe el % de cada pata marcada.");
     if (registroId) await api("editarRegistro", { id: registroId, ...d.cuerpo });
     else registroId = (await api("crearRegistro", { parte_id: parteId, ...d.cuerpo })).registro_id;
     if (!silencioso) aviso("Actividad guardada");
@@ -346,6 +463,7 @@ function vActividad(parteId, reg, editable) {
     document.getElementById("nfotos").textContent = `${fotos.length} foto(s)`;
     document.getElementById("fotos").innerHTML = fotos.map((f, i) => `
       <div class="foto">${f.src ? `<img src="${esc(f.src)}" alt="">` : `<div class="cargando">…</div>`}
+        ${f.pata ? `<span class="chip pata-chip">Pata ${esc(f.pata)}</span>` : ""}
         ${f.subiendo ? `<div class="cargando">Subiendo…</div>` : ""}
         ${f.estado_subida ? `<span class="chip estado ${esc(f.estado_subida)}" title="${esc(f.error || "")}">${f.estado_subida === "subida" ? "✔ en Drive" : "sin subir"}</span>` : ""}
         ${editable && f.id ? `<button class="x" data-i="${i}" type="button">✕</button>` : ""}
@@ -369,18 +487,21 @@ function vActividad(parteId, reg, editable) {
   if (!editable) { $app.querySelectorAll("input,select,textarea").forEach((e) => (e.disabled = true)); return; }
 
   async function agregarFotos(archivos) {
+    if (!bloque.hidden && !pataFoto) return aviso("Elige primero de qué pata es la foto.", true);
     let d;
     try { d = await guardar(true); } catch (e) { return aviso(e.message, true); }
+    d.pata = bloque.hidden ? null : pataFoto;
+    d.pctPata = d.pata ? d.cuerpo.patas[d.pata] : null;
     if (!S.gps) await pedirGPS();
     for (const archivo of archivos) {
       const tomada = ahoraLocal();
-      const item = { src: URL.createObjectURL(archivo), subiendo: true };
+      const item = { src: URL.createObjectURL(archivo), subiendo: true, pata: d.pata };
       fotos.push(item); pintarFotos();
       try {
         const blob = await sellarFoto(archivo, d, tomada);
         item.src = URL.createObjectURL(blob);
         const imagen = await aBase64(blob);
-        const r = await api("subirFoto", { registro_id: registroId, imagen, tomada, lat: S.gps?.lat, lon: S.gps?.lon });
+        const r = await api("subirFoto", { registro_id: registroId, imagen, tomada, lat: S.gps?.lat, lon: S.gps?.lon, utm: S.gps?.utm, pata: d.pata });
         Object.assign(item, r.foto, { subiendo: false });
         MINIS[r.foto.id] = item.src = imagen;
       } catch (e) {
@@ -391,8 +512,9 @@ function vActividad(parteId, reg, editable) {
     }
   }
   const cam = document.getElementById("cam"), gal = document.getElementById("gal");
-  document.getElementById("bcam").onclick = () => cam.click();
-  document.getElementById("bgal").onclick = () => gal.click();
+  const listo = () => { if (!bloque.hidden && !pataFoto) { aviso("Elige primero de qué pata es la foto.", true); return false; } return true; };
+  document.getElementById("bcam").onclick = () => listo() && cam.click();
+  document.getElementById("bgal").onclick = () => listo() && gal.click();
   cam.onchange = () => { agregarFotos([...cam.files]); cam.value = ""; };
   gal.onchange = () => { agregarFotos([...gal.files]); gal.value = ""; };
 
@@ -408,7 +530,16 @@ function vActividad(parteId, reg, editable) {
 
 const aBase64 = (blob) => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = mal; r.readAsDataURL(blob); });
 
-// Reduce la foto a 1920 px y le pone un sello con torre, actividad, fecha/hora y GPS.
+// Logo de la empresa (archivo logo.png junto a la app). Si no existe, la foto sale sin logo.
+let LOGO = null;
+const cargarLogo = () => new Promise((ok) => {
+  const i = new Image();
+  i.onload = () => { LOGO = i; ok(i); };
+  i.onerror = () => ok(null);
+  i.src = "logo.png?v=" + Date.now().toString().slice(0, 7);
+});
+
+// Reduce la foto a 1920 px y le pone el sello: logo arriba a la derecha y datos abajo.
 async function sellarFoto(archivo, d, tomada) {
   let img;
   try { img = await createImageBitmap(archivo, { imageOrientation: "from-image" }); }
@@ -419,20 +550,125 @@ async function sellarFoto(archivo, d, tomada) {
   cv.width = w; cv.height = h;
   const ctx = cv.getContext("2d");
   ctx.drawImage(img, 0, 0, w, h);
-  const fs = Math.max(16, Math.round(w / 45));
+  const base = Math.min(w, h);
+
+  // Logo arriba a la derecha, sobre una placa blanca para que se lea sobre cualquier fondo
+  if (LOGO === null) await cargarLogo();
+  if (LOGO) {
+    const maxW = w * 0.30, maxH = h * 0.14;
+    const esc2 = Math.min(maxW / LOGO.width, maxH / LOGO.height);
+    const lw = LOGO.width * esc2, lh = LOGO.height * esc2, m = base * 0.03;
+    ctx.save();
+    ctx.shadowColor = "rgba(255,255,255,0.55)"; ctx.shadowBlur = Math.max(4, base * 0.006);
+    ctx.drawImage(LOGO, w - lw - m, m, lw, lh);
+    ctx.restore();
+  }
+
+  // Datos abajo
+  const fs = Math.max(22, Math.round(base / 24));
+  const [f, hm] = [tomada.slice(0, 10), tomada.slice(11, 16)];
   const lineas = [
-    `${d.torre.codigo} · ${d.actividad.codigo} ${d.actividad.nombre}`,
-    `${tomada.replace("T", " ").slice(0, 16)}${S.gps ? ` · ${S.gps.lat.toFixed(6)}, ${S.gps.lon.toFixed(6)}` : ""}`,
-    `${S.proyecto.codigo} · ${S.yo.nombre}`,
+    { t: `${d.torre.codigo}  ·  ${d.actividad.nombre}`, b: true },
+    ...(d.pata ? [{ t: `Pata ${d.pata}${d.pctPata !== "" && d.pctPata != null ? `  ·  Avance ${d.pctPata}%` : ""}`, b: true }] : []),
+    { t: `${fechaDMY(f)} ${hm}` },
+    { t: S.gps ? S.gps.utm.texto : "Sin ubicación GPS" },
+    { t: `${S.proyecto.nombre}  ·  ${S.yo.nombre}`, chico: true },
   ];
-  const alto = fs * 1.35 * lineas.length + fs;
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  const alto = lineas.reduce((acc, l) => acc + (l.chico ? fs * 0.8 : fs) * 1.3, 0) + fs * 0.9;
+  ctx.fillStyle = "rgba(0,0,0,0.6)";
   ctx.fillRect(0, h - alto, w, alto);
   ctx.fillStyle = "#fff";
-  ctx.font = `600 ${fs}px system-ui, sans-serif`;
   ctx.textBaseline = "top";
-  lineas.forEach((t, i) => ctx.fillText(t, fs * 0.7, h - alto + fs * 0.5 + i * fs * 1.35, w - fs * 1.4));
-  return new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.82));
+  ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 3;
+  let y = h - alto + fs * 0.45;
+  for (const l of lineas) {
+    const tam = l.chico ? Math.round(fs * 0.8) : fs;
+    ctx.font = `${l.b ? 700 : 600} ${tam}px system-ui, -apple-system, Roboto, sans-serif`;
+    ctx.fillText(l.t, fs * 0.6, y, w - fs * 1.2);
+    y += tam * 1.3;
+  }
+  return new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.85));
+}
+
+function redondeado(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); ctx.fill();
+}
+
+// ---------------------------------------------------------------- programación de mañana
+function pestañaProgramacion(c, p, editable) {
+  const acts = S.cat.actividades;
+  const manana = (() => { const d = new Date(p.fecha + "T12:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
+  let items = p.programacion.map((x) => ({ ...x }));
+  const fechaProg = (p.programacion[0] && p.programacion[0].fecha_programada) || manana;
+  const opcionesAct = (sel) => `<option value="">— Actividad —</option>` + [...new Set(acts.map((a) => a.disciplina))].map((dsc) =>
+    `<optgroup label="${esc(dsc)}">${acts.filter((a) => a.disciplina === dsc).map((a) =>
+      `<option value="${esc(a.codigo)}" ${a.codigo === sel ? "selected" : ""}>${esc(a.nombre)}</option>`).join("")}</optgroup>`).join("");
+  const tarjeta = (it, i) => {
+    const a = acts.find((x) => x.codigo === it.actividad);
+    return `<div class="tarjeta prog" data-i="${i}">
+      <div class="entre"><b>Actividad ${i + 1}</b>${editable ? `<button class="quitar" data-quitar="${i}" type="button" style="width:40px">×</button>` : ""}</div>
+      <div class="fila">
+        <div style="flex:.8"><label>Torre</label><input data-c="torre" list="ltorresP" value="${esc(it.torre || "")}" autocapitalize="characters" placeholder="T-046"></div>
+        <div style="flex:1.6"><label>Actividad</label><select data-c="actividad">${opcionesAct(it.actividad)}</select></div>
+      </div>
+      ${a && a.por_patas ? `<label>Patas a intervenir</label><div class="patas-chips">${PATAS.map((k) =>
+        `<label class="chk chip-pata"><input type="checkbox" data-pata="${k}" ${(it.patas || []).includes(k) ? "checked" : ""}> ${k}</label>`).join("")}</div>` : ""}
+      <div class="fila">
+        <div><label>Metrado prog. ${a && a.unidad ? `(${esc(a.unidad)})` : ""}</label><input data-c="metrado" type="number" inputmode="decimal" step="any" min="0" value="${esc(it.metrado ?? "")}"></div>
+        <div><label>Personal (cant.)</label><input data-c="personal" type="number" inputmode="numeric" min="0" value="${esc(it.personal ?? "")}"></div>
+      </div>
+      <label>Observaciones / requerimientos</label><input data-c="observaciones" value="${esc(it.observaciones || "")}" placeholder="Materiales, equipos, permisos…">
+    </div>`;
+  };
+  const leer = () => {
+    c.querySelectorAll(".prog").forEach((el) => {
+      const it = items[Number(el.dataset.i)];
+      el.querySelectorAll("[data-c]").forEach((i) => (it[i.dataset.c] = i.value.trim()));
+      it.torre = (it.torre || "").toUpperCase();
+      it.patas = [...el.querySelectorAll("[data-pata]:checked")].map((x) => x.dataset.pata);
+    });
+  };
+  const pintar = () => {
+    c.innerHTML = `
+      <div class="tarjeta">
+        <label>Fecha programada</label><input type="date" id="fprog" value="${esc(fechaProg)}" ${editable ? "" : "disabled"}>
+        <p class="suave" style="margin:8px 0 0">Registra lo que tu frente ejecutará ese día. Con esto se arma la programación diaria del proyecto.</p>
+      </div>
+      <datalist id="ltorresP">${S.cat.torres.map((t) => `<option value="${esc(t.codigo)}">`).join("")}</datalist>
+      ${items.length ? items.map(tarjeta).join("") : `<div class="vacio">Sin actividades programadas.</div>`}
+      ${editable ? `<div class="fila"><button class="btn sec" id="copiar" type="button">↻ Continuar las de hoy</button>
+        <button class="btn sec" id="otra" type="button">+ Agregar</button></div>
+        <button class="btn" id="guardarProg" style="margin-bottom:70px">Guardar programación</button>` : ""}`;
+    if (!editable) { c.querySelectorAll("input,select").forEach((e) => (e.disabled = true)); return; }
+    c.querySelectorAll('[data-c="actividad"]').forEach((sel) => (sel.onchange = () => { leer(); pintar(); }));
+    c.querySelectorAll("[data-quitar]").forEach((b) => (b.onclick = () => { leer(); items.splice(Number(b.dataset.quitar), 1); pintar(); }));
+    document.getElementById("otra").onclick = () => { leer(); items.push({ patas: [] }); pintar(); c.querySelector(".prog:last-of-type input")?.focus(); };
+    document.getElementById("copiar").onclick = () => {
+      leer();
+      const nuevos = p.registros.filter((r) => (r.avance_pct ?? 0) < 100 &&
+        !items.some((it) => it.torre === r.torre && it.actividad === r.act_codigo)).map((r) => ({
+          torre: r.torre, actividad: r.act_codigo,
+          patas: r.patas ? PATAS.filter((k) => (r.patas[k] ?? 0) < 100) : [],
+        }));
+      if (!nuevos.length) return aviso("No hay actividades de hoy pendientes de terminar.");
+      items.push(...nuevos); pintar(); aviso(`${nuevos.length} actividad(es) agregadas; completa metrado y personal.`);
+    };
+    document.getElementById("guardarProg").onclick = async (e) => {
+      leer();
+      const vacios = items.filter((it) => !it.torre || !it.actividad);
+      if (vacios.length) return aviso("Cada actividad programada necesita torre y actividad.", true);
+      const b = e.target; b.disabled = true; b.textContent = "Guardando…";
+      try {
+        const r = await api("guardarProgramacion", { parte_id: p.id, fecha_programada: document.getElementById("fprog").value, items });
+        p.programacion = r.parte.programacion; items = p.programacion.map((x) => ({ ...x }));
+        aviso("Programación guardada"); pintar();
+        const tab = document.querySelector('[data-tab="programacion"]'); if (tab) tab.textContent = `Programación (${items.length})`;
+      } catch (err) { aviso(err.message, true); b.disabled = false; b.textContent = "Guardar programación"; }
+    };
+  };
+  pintar();
 }
 
 // ---------------------------------------------------------------- arranque
