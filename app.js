@@ -673,7 +673,12 @@ function pestañaProgramacion(c, p, editable) {
 
 // ---------------------------------------------------------------- arranque
 (async function () {
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator) {
+    // Cuando se instala una versión nueva de la app, recarga una sola vez para usarla
+    let recargado = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado) { recargado = true; location.reload(); } });
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
+  }
   history.replaceState({ n: 0 }, "");
   try {
     if (!S.token || !S.url) throw new Error();
