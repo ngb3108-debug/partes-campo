@@ -2,7 +2,7 @@
 "use strict";
 
 const $app = document.getElementById("app");
-const S = { yo: null, proyecto: null, cat: null, pila: [], gps: null, token: localStorage.getItem("token"), url: localStorage.getItem("url") };
+const S = { yo: null, proyecto: null, cat: null, pila: [], token: localStorage.getItem("token"), url: localStorage.getItem("url") };
 const MINIS = {};
 
 // ---------------------------------------------------------------- utilidades
@@ -21,28 +21,6 @@ const ahoraLocal = () => {
 
 const PATAS = ["A", "B", "C", "D"];
 const fechaDMY = (iso) => iso ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}` : "";
-
-// Convierte latitud/longitud (WGS84) a coordenadas UTM. Zona automática según la longitud.
-function aUTM(lat, lon) {
-  const a = 6378137, f = 1 / 298.257223563, k0 = 0.9996;
-  const e2 = f * (2 - f), ep2 = e2 / (1 - e2);
-  const zona = Math.floor((lon + 180) / 6) + 1;
-  const lon0 = ((zona - 1) * 6 - 180 + 3) * Math.PI / 180;
-  const φ = lat * Math.PI / 180, λ = lon * Math.PI / 180;
-  const N = a / Math.sqrt(1 - e2 * Math.sin(φ) ** 2);
-  const T = Math.tan(φ) ** 2, C = ep2 * Math.cos(φ) ** 2, A = Math.cos(φ) * (λ - lon0);
-  const M = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * φ
-    - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * φ)
-    + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * φ)
-    - (35 * e2 ** 3 / 3072) * Math.sin(6 * φ));
-  const este = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T ** 2 + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000;
-  let norte = k0 * (M + N * Math.tan(φ) * (A ** 2 / 2 + (5 - T + 9 * C + 4 * C ** 2) * A ** 4 / 24
-    + (61 - 58 * T + T ** 2 + 600 * C - 330 * ep2) * A ** 6 / 720));
-  if (lat < 0) norte += 10000000;
-  const E = Math.round(este * 100) / 100, Nn = Math.round(norte * 100) / 100;
-  return { zona: `${zona}${lat < 0 ? "S" : "N"}`, este: E, norte: Nn,
-    texto: `UTM WGS84 Zona ${zona} ${lat < 0 ? "Sur" : "Norte"} · E ${E.toFixed(2)} · N ${Nn.toFixed(2)}` };
-}
 
 function aviso(msg, esError = false) {
   const a = document.getElementById("aviso");
@@ -97,14 +75,6 @@ document.getElementById("btnMenu").onclick = async () => {
   S.yo = null; S.token = null; localStorage.removeItem("token");
   irA(vLogin, [], true);
 };
-
-function pedirGPS() {
-  if (!navigator.geolocation) return Promise.resolve(null);
-  return new Promise((ok) => navigator.geolocation.getCurrentPosition(
-    (p) => { S.gps = { lat: p.coords.latitude, lon: p.coords.longitude, prec: Math.round(p.coords.accuracy) };
-             S.gps.utm = aUTM(S.gps.lat, S.gps.lon); ok(S.gps); },
-    () => ok(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
-}
 
 // ---------------------------------------------------------------- login
 function vLogin() {
@@ -168,10 +138,11 @@ async function vInicio() {
 // Pestañas de la pantalla principal: Partes | Torres
 const seccionesInicio = (activa) => `<div class="segmento" style="margin-bottom:6px">
   <button type="button" data-sec="partes" class="${activa === "partes" ? "activo" : ""}">📋 Mis partes</button>
-  <button type="button" data-sec="torres" class="${activa === "torres" ? "activo" : ""}">🗼 Torres</button></div>`;
+  <button type="button" data-sec="torres" class="${activa === "torres" ? "activo" : ""}">🗼 Torres</button>
+  <button type="button" data-sec="liberaciones" class="${activa === "liberaciones" ? "activo" : ""}">📑 Liberaciones</button></div>`;
 function conectarSecciones() {
   $app.querySelectorAll("[data-sec]").forEach((b) => (b.onclick = () => {
-    const v = b.dataset.sec === "torres" ? vTorres : vInicio;
+    const v = { torres: vTorres, liberaciones: vLiberaciones }[b.dataset.sec] || vInicio;
     S.pila[S.pila.length - 1] = { vista: v, args: [] };
     pintar();
   }));
@@ -201,11 +172,11 @@ async function vTorres() {
   const pintarLista = () => {
     const q = (document.getElementById("buscar").value || "").trim().toUpperCase();
     S.filtroTorres = q;
-    const lista = r.torres.filter((t) => !q || [t.codigo, t.tipo, t.tramo, t.estado].join(" ").toUpperCase().includes(q));
+    const lista = r.torres.filter((t) => !q || [t.codigo, t.tipo, t.tramo, t.estado, t.liberacion].join(" ").toUpperCase().includes(q));
     document.getElementById("lista").innerHTML = lista.slice(0, 120).map((t) => `
       <div class="tarjeta click" data-t="${esc(t.codigo)}">
         <div class="entre"><strong>${esc(t.codigo)}</strong>${t.estado ? `<span class="chip ${/CONCLU/.test(t.estado) ? "Enviado" : ""}">${esc(t.estado)}</span>` : ""}</div>
-        <div class="suave">${esc([t.tipo, t.tramo].filter(Boolean).join(" · "))}${t.docs ? ` · 📄 ${t.docs}` : ""}</div>
+        <div class="suave">${esc([t.tipo, t.tramo].filter(Boolean).join(" · "))}${t.docs ? ` · 📄 ${t.docs}` : ""}${t.liberacion ? ` · <span class="lib ${claseLib(t.liberacion)}">${esc(t.liberacion)}</span>` : ""}</div>
         ${t.avance !== null && t.avance !== undefined ? barraAvance(t.avance) : ""}
       </div>`).join("") + (lista.length > 120 ? `<p class="suave">Mostrando 120 de ${lista.length}. Escribe para filtrar.</p>` : "") +
       (lista.length ? "" : `<div class="vacio">No hay torres que coincidan.</div>`);
@@ -246,6 +217,7 @@ async function vTorre(codigo, soloGenerales) {
           ${fila("Delta", i.delta)}${fila("Tipo de suelo", i.suelo)}${fila("Cimentación", i.cimentacion)}${fila("Por pata", patas)}
           ${fila("Cuenta en el avance", i.cuenta)}${fila("Observaciones", i.observaciones)}</table>
       </div>
+      ${(t.liberaciones || []).length ? `<div class="tarjeta"><h2 style="margin-top:0">Liberación predial</h2>${t.liberaciones.map(tarjetaLib).join("")}</div>` : ""}
       <div class="tarjeta"><h2 style="margin-top:0">Avance por actividad</h2>
         ${t.avance.length ? t.avance.map((a) => `
           <div class="act">
@@ -261,6 +233,49 @@ async function vTorre(codigo, soloGenerales) {
       <div style="height:20px"></div>`;
   }
   $app.querySelectorAll("[data-doc]").forEach((b) => (b.onclick = () => abrirDocumento(b)));
+}
+
+// ---------------------------------------------------------------- liberaciones prediales
+const claseLib = (e) => /LIBERAD|COMPLET|OK|SANEAD/i.test(e) ? "ok" : /RESTRIC|PARALIZ|CONFLICT|NO /i.test(e) ? "mal" : "pend";
+const tarjetaLib = (x) => `<div class="act">
+  <div class="entre"><span><b>${esc(x.torre)}</b>${x.tipo ? ` · ${esc(x.tipo)}` : ""}</span><span class="lib ${claseLib(x.estado)}">${esc(x.estado || "Sin estado")}</span></div>
+  ${x.predio ? `<div class="suave">${esc(x.predio)}</div>` : ""}
+  ${x.fecha ? `<div class="suave" style="font-size:12px">Liberada: ${esc(/^\d{4}-/.test(x.fecha) ? fechaDMY(x.fecha) : x.fecha)}</div>` : ""}
+  ${x.restriccion ? `<div class="suave" style="font-size:12px;color:var(--rojo)">Restricción: ${esc(x.restriccion)}</div>` : ""}
+  ${x.observaciones ? `<div class="suave" style="font-size:12px">${esc(x.observaciones)}</div>` : ""}</div>`;
+
+async function vLiberaciones() {
+  barra(S.proyecto.nombre, "Liberaciones prediales", false);
+  $app.innerHTML = `${seccionesInicio("liberaciones")}<p class="vacio">Cargando…</p>`;
+  conectarSecciones();
+  let r;
+  try { r = await api("liberaciones"); } catch (e) { aviso(e.message, true); r = { liberaciones: [] }; }
+  const L = r.liberaciones;
+  const cuenta = {};
+  L.forEach((x) => (cuenta[x.estado || "Sin estado"] = (cuenta[x.estado || "Sin estado"] || 0) + 1));
+  let filtro = S.filtroLib || "";
+  $app.innerHTML = `${seccionesInicio("liberaciones")}
+    ${L.length ? `<div class="resumen-lib">${Object.keys(cuenta).sort().map((k) =>
+      `<button type="button" class="lib ${claseLib(k)} ${filtro === k ? "sel" : ""}" data-e="${esc(k)}">${esc(k)} <b>${cuenta[k]}</b></button>`).join("")}</div>
+      <input id="buscarLib" type="search" placeholder="Buscar torre, predio o restricción" value="">` : ""}
+    <p class="suave" style="margin:6px 2px">${r.publicado ? `Según la Matriz al ${esc(fechaHora(r.publicado))}` : "La Matriz aún no publicó las liberaciones."}</p>
+    <div id="listaLib"></div>`;
+  conectarSecciones();
+  const pintarL = () => {
+    const q = (document.getElementById("buscarLib")?.value || "").trim().toUpperCase();
+    const lista = L.filter((x) => (!filtro || (x.estado || "Sin estado") === filtro) &&
+      (!q || [x.torre, x.predio, x.tipo, x.estado, x.restriccion, x.observaciones].join(" ").toUpperCase().includes(q)));
+    document.getElementById("listaLib").innerHTML = lista.length ? `<div class="tarjeta">${lista.map(tarjetaLib).join("")}</div>`
+      : `<div class="vacio">${L.length ? "No hay liberaciones que coincidan." : "Sin datos de liberaciones."}</div>`;
+  };
+  $app.querySelectorAll("[data-e]").forEach((b) => (b.onclick = () => {
+    filtro = S.filtroLib = filtro === b.dataset.e ? "" : b.dataset.e;
+    $app.querySelectorAll("[data-e]").forEach((x) => x.classList.toggle("sel", x.dataset.e === filtro));
+    pintarL();
+  }));
+  const bl = document.getElementById("buscarLib");
+  if (bl) bl.oninput = pintarL;
+  pintarL();
 }
 
 async function abrirDocumento(boton) {
@@ -281,6 +296,7 @@ async function abrirDocumento(boton) {
 // ---------------------------------------------------------------- cabecera del parte
 function formCabecera(p) {
   const L = S.cat.listas;
+  const hubo = p.hubo_incidencias || "";
   return `
     <label>Fecha</label><input type="date" name="fecha" value="${esc(p.fecha || hoy())}" max="${hoy()}" ${p.id ? "disabled" : ""}>
     <label>Frente / cuadrilla</label><select name="frente">${opciones(L.frente, p.frente)}</select>
@@ -288,24 +304,85 @@ function formCabecera(p) {
       <div><label>Clima mañana</label><select name="clima_manana">${opciones(L.clima, p.clima_manana)}</select></div>
       <div><label>Clima tarde</label><select name="clima_tarde">${opciones(L.clima, p.clima_tarde)}</select></div>
     </div>
-    <label>Horas paralizadas (clima u otras causas)</label>
-    <input type="number" name="horas_paralizadas" inputmode="decimal" min="0" step="0.5" value="${esc(p.horas_paralizadas ?? 0)}">
-    <label>Incidencias</label><textarea name="incidencias" placeholder="Accidentes, cuasi accidentes, interferencias, falta de materiales…">${esc(p.incidencias)}</textarea>
+    <label>¿Hubo incidencias o paralizaciones?</label>
+    <div class="segmento" id="hubo">
+      <label class="radio ${hubo === "No" ? "activo" : ""}"><input type="radio" name="hubo_incidencias" value="No" ${hubo === "No" ? "checked" : ""}> No</label>
+      <label class="radio ${hubo === "Sí" ? "activo" : ""}"><input type="radio" name="hubo_incidencias" value="Sí" ${hubo === "Sí" ? "checked" : ""}> Sí</label>
+    </div>
+    <div id="bloqueInc" ${hubo === "Sí" ? "" : "hidden"}>
+      <div class="fila">
+        <div><label>Hora de inicio</label><input type="time" name="inc_inicio" value="${esc(p.inc_inicio || "")}"></div>
+        <div><label>Hora de fin</label><input type="time" name="inc_fin" value="${esc(p.inc_fin || "")}"></div>
+      </div>
+      <label>¿Qué pasó?</label><textarea name="incidencias" placeholder="Lluvia, tormenta eléctrica, accidente, falta de materiales, conflicto social…">${esc(p.incidencias)}</textarea>
+      <div id="fotosInc"></div>
+    </div>
     <label>Observaciones</label><textarea name="observaciones">${esc(p.observaciones)}</textarea>`;
+}
+
+// Activa el Sí / No de incidencias y las fotos de la incidencia (solo cuando el parte ya existe)
+function conectarIncidencias(form, p, editable) {
+  const bloque = form.querySelector("#bloqueInc");
+  form.querySelectorAll('[name="hubo_incidencias"]').forEach((r) => (r.onchange = () => {
+    form.querySelectorAll("#hubo .radio").forEach((l) => l.classList.toggle("activo", l.querySelector("input").checked));
+    bloque.hidden = r.value !== "Sí" || !r.checked;
+  }));
+  const caja = form.querySelector("#fotosInc");
+  if (!p || !p.id) { caja.innerHTML = `<p class="suave">Después de crear el parte podrás cargar las fotos de la incidencia (son obligatorias).</p>`; return; }
+  let fotos = (p.fotos_incidencia || []).map((f) => ({ ...f, src: MINIS[f.id] || "" }));
+  const pintarF = () => {
+    caja.innerHTML = `<label>Registro fotográfico (obligatorio)</label><div class="fotos">${fotos.map((f, i) => `
+      <div class="foto">${f.src ? `<img src="${esc(f.src)}" alt="">` : `<div class="cargando">…</div>`}
+        ${f.subiendo ? `<div class="cargando">Subiendo…</div>` : ""}
+        ${editable && f.id ? `<button class="x" data-fi="${i}" type="button">✕</button>` : ""}</div>`).join("") ||
+      `<p class="suave" style="grid-column:1/-1">Sin fotos todavía.</p>`}</div>
+      ${editable ? `<input type="file" id="galInc" accept="image/*" multiple hidden><button class="btn sec" id="bInc" type="button">🖼 Cargar fotos de la incidencia</button>` : ""}`;
+    caja.querySelectorAll("[data-fi]").forEach((b) => (b.onclick = async () => {
+      const f = fotos[Number(b.dataset.fi)];
+      if (!confirm("¿Eliminar esta foto?")) return;
+      try { await api("borrarFoto", { id: f.id }); fotos = fotos.filter((x) => x !== f); p.fotos_incidencia = fotos; pintarF(); } catch (e) { aviso(e.message, true); }
+    }));
+    const gal = caja.querySelector("#galInc");
+    if (!gal) return;
+    caja.querySelector("#bInc").onclick = () => gal.click();
+    gal.onchange = async () => {
+      for (const archivo of [...gal.files]) {
+        const item = { src: URL.createObjectURL(archivo), subiendo: true };
+        fotos.push(item); pintarF();
+        try {
+          const imagen = await aBase64(await reducirFoto(archivo));
+          const r = await api("subirFotoIncidencia", { parte_id: p.id, imagen });
+          Object.assign(item, r.foto, { subiendo: false }); MINIS[r.foto.id] = item.src = imagen;
+        } catch (e) { fotos = fotos.filter((x) => x !== item); aviso("No se pudo subir la foto: " + e.message, true); }
+        p.fotos_incidencia = fotos.filter((x) => x.id); pintarF();
+      }
+    };
+  };
+  pintarF();
+  (async () => {
+    for (const f of fotos.filter((x) => !x.src && x.id)) {
+      try { f.src = MINIS[f.id] = (await api("miniatura", { id: f.id })).imagen; } catch { f.src = ""; }
+      if (document.body.contains(caja)) pintarF();
+    }
+  })();
 }
 
 function vCabecera(parte) {
   barra("Nuevo parte", S.yo.nombre);
   $app.innerHTML = `<form class="tarjeta" id="f">${formCabecera(parte || {})}
-    <button class="btn" type="submit">Crear parte y agregar actividades</button></form>`;
-  document.getElementById("f").onsubmit = async (e) => {
+    <button class="btn" type="submit">Crear parte y registrar avances</button></form>`;
+  const form = document.getElementById("f");
+  conectarIncidencias(form, null, true);
+  form.onsubmit = async (e) => {
     e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target));
+    if (!d.hubo_incidencias) return aviso("Indica si hubo incidencias o paralizaciones.", true);
     try {
-      const btn = e.target.querySelector("button"); btn.disabled = true; btn.textContent = "Creando…";
-      const r = await api("crearParte", Object.fromEntries(new FormData(e.target)));
+      const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Creando…";
+      const r = await api("crearParte", d);
       S.pila.pop();
-      irA(vParte, [r.parte.id, "actividades"]);
-      aviso("Parte creado");
+      irA(vParte, [r.parte.id, d.hubo_incidencias === "Sí" ? "cabecera" : "actividades"]);
+      aviso(d.hubo_incidencias === "Sí" ? "Parte creado. Carga las fotos de la incidencia." : "Parte creado");
     } catch (err) { aviso(err.message, true); }
   };
 }
@@ -333,6 +410,11 @@ async function vParte(id, pestaña) {
   const env = document.getElementById("enviar");
   if (env) env.onclick = async () => {
     if (!p.registros.length) return aviso("Agrega al menos una actividad.", true);
+    const sinFoto = p.registros.find((r) => (r.patas_hoy || []).some((k) => !r.fotos.some((f) => f.pata === k)));
+    if (sinFoto) return aviso(`${sinFoto.torre} · ${nombreAct(sinFoto)}: falta la foto de alguna pata trabajada.`, true);
+    if (!p.hubo_incidencias) return aviso("Indica en «Clima e incidencias» si hubo incidencias o paralizaciones.", true);
+    if (p.hubo_incidencias === "Sí" && (!p.inc_inicio || !p.inc_fin || !p.fotos_incidencia.length))
+      return aviso("Completa la incidencia: hora de inicio, hora de fin y al menos una foto.", true);
     if (!p.personal.length && !confirm("No registraste personal. ¿Enviar de todas formas?")) return;
     if (!p.programacion.length && !confirm("No registraste la programación de mañana. ¿Enviar de todas formas?")) return;
     if (!confirm("¿Enviar el parte? Ya no podrás modificarlo.")) return;
@@ -346,217 +428,333 @@ function pestañaActividades(c, p, editable) {
   c.innerHTML = (p.registros.length ? "" : `<div class="vacio">Sin actividades. Agrega la primera.</div>`) +
     p.registros.map((r) => `
       <div class="tarjeta click" data-r="${r.id}">
-        <div class="entre"><strong>${esc(r.torre)} · ${esc(r.actividad)}</strong></div>
-        <div class="suave">${esc(r.disciplina)} · ${r.metrado ?? 0} ${esc(r.unidad || "")}${r.avance_pct != null ? ` · ${r.avance_pct}% avance` : ""}</div>
+        <div class="entre"><strong>${esc(r.torre)} · ${esc(nombreAct(r))}</strong>${r.prog_id ? `<span class="chip">Programada</span>` : `<span class="chip">No programada</span>`}</div>
+        <div class="suave">${r.avance_pct != null ? `${r.avance_anterior != null ? `${r.avance_anterior}% → ` : ""}${r.avance_pct}% acumulado` : ""}${r.metrado != null && r.metrado !== "" ? ` · ${r.metrado} ${esc(r.unidad || "")}` : ""}</div>
         ${r.patas_hoy && r.patas_hoy.length ? `<div class="suave">Patas trabajadas hoy: ${esc(r.patas_hoy.join(", "))}</div>` : ""}
-        <div class="suave">📷 ${r.fotos.length} foto(s)</div>
+        <div class="suave">📷 ${r.fotos.length} foto(s)${(r.patas_hoy || []).some((k) => !r.fotos.some((f) => f.pata === k)) ? ` · <b style="color:var(--rojo)">falta foto de pata ${esc(r.patas_hoy.filter((k) => !r.fotos.some((f) => f.pata === k)).join(", "))}</b>` : ""}</div>
       </div>`).join("") +
-    (editable ? `<button class="btn" id="agregar" style="margin-bottom:70px">+ Agregar actividad</button>` : "");
+    (editable ? `<button class="btn" id="agregar" style="margin-bottom:70px">+ Registrar avance</button>` : "");
   c.querySelectorAll("[data-r]").forEach((el) => (el.onclick = () =>
     irA(vActividad, [p.id, p.registros.find((r) => r.id === el.dataset.r), editable])));
   const a = document.getElementById("agregar");
-  if (a) a.onclick = () => irA(vActividad, [p.id, null, true]);
+  if (a) a.onclick = () => irA(vElegirProgramada, [p]);
 }
 
 function pestañaCabecera(c, p, editable) {
   c.innerHTML = `<form class="tarjeta" id="f">${formCabecera(p)}
+    ${p.horas_paralizadas ? `<p class="suave">Horas paralizadas: <b>${esc(p.horas_paralizadas)}</b></p>` : ""}
     ${editable ? `<button class="btn" type="submit" style="margin-bottom:60px">Guardar cambios</button>` : ""}</form>`;
+  const form = document.getElementById("f");
+  conectarIncidencias(form, p, editable);
   if (!editable) c.querySelectorAll("input,select,textarea").forEach((e) => (e.disabled = true));
-  document.getElementById("f").onsubmit = async (e) => {
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    try { await api("editarParte", { id: p.id, ...Object.fromEntries(new FormData(e.target)) }); aviso("Guardado"); }
-    catch (err) { aviso(err.message, true); }
+    const d = Object.fromEntries(new FormData(e.target));
+    if (!d.hubo_incidencias) return aviso("Indica si hubo incidencias o paralizaciones.", true);
+    if (d.hubo_incidencias === "Sí" && (!d.inc_inicio || !d.inc_fin)) return aviso("Escribe la hora de inicio y de fin.", true);
+    try {
+      const r = await api("editarParte", { id: p.id, ...d });
+      Object.assign(p, r.parte, { fotos_incidencia: p.fotos_incidencia });
+      aviso(d.hubo_incidencias === "Sí" && !(p.fotos_incidencia || []).length ? "Guardado. Falta cargar al menos una foto de la incidencia." : "Guardado",
+        d.hubo_incidencias === "Sí" && !(p.fotos_incidencia || []).length);
+    } catch (err) { aviso(err.message, true); }
   };
 }
 
+// Personal y equipos: los cargos y equipos de la hoja Listas aparecen ya escritos; solo se llena la cantidad.
 function pestañaRecursos(c, p, editable) {
   const L = S.cat.listas;
-  const filaP = (x = {}) => `<div class="recurso" data-tipo="p">
-      <select>${opciones(L.categoria, x.categoria, "Categoría")}</select>
-      <input type="number" inputmode="numeric" min="0" placeholder="Cant." value="${esc(x.cantidad ?? "")}">
-      <input type="number" inputmode="decimal" min="0" step="0.5" placeholder="HH" value="${esc(x.hh ?? "")}">
-      <button class="quitar" type="button">×</button></div>`;
-  const filaE = (x = {}) => `<div class="recurso eq" data-tipo="e">
-      <select>${opciones(L.equipo, x.equipo, "Equipo")}</select>
-      <input type="number" inputmode="numeric" min="0" placeholder="Cant." value="${esc(x.cantidad ?? "")}">
-      <input type="number" inputmode="decimal" min="0" step="0.5" placeholder="H op" value="${esc(x.horas_op ?? "")}">
-      <input type="number" inputmode="decimal" min="0" step="0.5" placeholder="H inop" value="${esc(x.horas_inop ?? "")}">
-      <button class="quitar" type="button">×</button></div>`;
+  const fijosP = L.categoria || [], fijosE = L.equipo || [];
+  const deP = (cat) => p.personal.find((x) => x.categoria === cat) || {};
+  const deE = (eq) => p.equipos.find((x) => x.equipo === eq) || {};
+  const filaP = (cat, x, libre) => `<div class="recurso" data-tipo="p">
+      ${libre ? `<input class="nombre" placeholder="Otro cargo" value="${esc(cat || "")}">` : `<span class="nombre fijo">${esc(cat)}</span>`}
+      <input type="number" inputmode="numeric" min="0" placeholder="Cant." value="${esc(x.cantidad || "")}">
+      <input type="number" inputmode="decimal" min="0" step="0.5" placeholder="HH" value="${esc(x.hh || "")}">
+      ${libre ? `<button class="quitar" type="button">×</button>` : "<span></span>"}</div>`;
+  const filaE = (eq, x, libre) => `<div class="recurso eq" data-tipo="e">
+      ${libre ? `<input class="nombre" placeholder="Otro equipo" value="${esc(eq || "")}">` : `<span class="nombre fijo">${esc(eq)}</span>`}
+      <input type="number" inputmode="numeric" min="0" placeholder="Cant." value="${esc(x.cantidad || "")}">
+      <input type="number" inputmode="decimal" min="0" step="0.5" placeholder="H op" value="${esc(x.horas_op || "")}">
+      <input type="number" inputmode="decimal" min="0" step="0.5" placeholder="H inop" value="${esc(x.horas_inop || "")}">
+      ${libre ? `<button class="quitar" type="button">×</button>` : "<span></span>"}</div>`;
+  const otrosP = p.personal.filter((x) => !fijosP.includes(x.categoria));
+  const otrosE = p.equipos.filter((x) => !fijosE.includes(x.equipo));
   c.innerHTML = `
-    <div class="tarjeta"><div class="entre"><h2 style="margin:0">Personal</h2></div>
-      <div class="recurso"><span class="enc">Categoría</span><span class="enc">Cant.</span><span class="enc">Horas-hombre</span><span></span></div>
-      <div id="lp">${(p.personal.length ? p.personal : [{}]).map(filaP).join("")}</div>
-      ${editable ? `<button class="btn sec mini" id="mp" type="button">+ Personal</button>` : ""}</div>
-    <div class="tarjeta"><h2 style="margin:0">Equipos</h2>
+    <div class="tarjeta"><h2 style="margin:0 0 6px">Personal</h2>
+      <div class="recurso"><span class="enc">Cargo</span><span class="enc">Cant.</span><span class="enc">Horas-hombre</span><span></span></div>
+      <div id="lp">${fijosP.map((k) => filaP(k, deP(k), false)).join("")}${otrosP.map((x) => filaP(x.categoria, x, true)).join("")}</div>
+      ${editable ? `<button class="btn sec mini" id="mp" type="button">+ Otro cargo</button>` : ""}</div>
+    <div class="tarjeta"><h2 style="margin:0 0 6px">Equipos</h2>
       <div class="recurso eq"><span class="enc">Equipo</span><span class="enc">Cant.</span><span class="enc">H oper.</span><span class="enc">H inop.</span><span></span></div>
-      <div id="le">${(p.equipos.length ? p.equipos : [{}]).map(filaE).join("")}</div>
-      ${editable ? `<button class="btn sec mini" id="me" type="button">+ Equipo</button>` : ""}</div>
+      <div id="le">${fijosE.map((k) => filaE(k, deE(k), false)).join("")}${otrosE.map((x) => filaE(x.equipo, x, true)).join("")}</div>
+      ${editable ? `<button class="btn sec mini" id="me" type="button">+ Otro equipo</button>` : ""}</div>
     ${editable ? `<button class="btn" id="guardar" style="margin-bottom:70px">Guardar personal y equipos</button>` : ""}`;
   const conectar = () => c.querySelectorAll(".quitar").forEach((b) => (b.onclick = () => b.parentElement.remove()));
   conectar();
   if (!editable) { c.querySelectorAll("input,select,.quitar").forEach((e) => (e.disabled = true)); return; }
-  document.getElementById("mp").onclick = () => { document.getElementById("lp").insertAdjacentHTML("beforeend", filaP()); conectar(); };
-  document.getElementById("me").onclick = () => { document.getElementById("le").insertAdjacentHTML("beforeend", filaE()); conectar(); };
+  document.getElementById("mp").onclick = () => { document.getElementById("lp").insertAdjacentHTML("beforeend", filaP("", {}, true)); conectar(); };
+  document.getElementById("me").onclick = () => { document.getElementById("le").insertAdjacentHTML("beforeend", filaE("", {}, true)); conectar(); };
   document.getElementById("guardar").onclick = async () => {
-    const leer = (sel) => [...c.querySelectorAll(sel)].map((f) => [...f.querySelectorAll("select,input")].map((i) => i.value));
-    const personal = leer("#lp .recurso").map(([categoria, cantidad, hh]) => ({ categoria, cantidad, hh })).filter((x) => x.categoria);
-    const equipos = leer("#le .recurso").map(([equipo, cantidad, horas_op, horas_inop]) => ({ equipo, cantidad, horas_op, horas_inop })).filter((x) => x.equipo);
-    try { await api("guardarRecursos", { parte_id: p.id, personal, equipos }); aviso("Personal y equipos guardados"); }
-    catch (e) { aviso(e.message, true); }
+    const leer = (sel) => [...c.querySelectorAll(sel)].map((f) => [f.querySelector(".nombre").value ?? f.querySelector(".nombre").textContent,
+      ...[...f.querySelectorAll("input[type=number]")].map((i) => i.value)]);
+    const personal = leer("#lp .recurso").map(([categoria, cantidad, hh]) => ({ categoria: (categoria || "").trim(), cantidad, hh }))
+      .filter((x) => x.categoria && Number(x.cantidad) > 0);
+    const equipos = leer("#le .recurso").map(([equipo, cantidad, horas_op, horas_inop]) => ({ equipo: (equipo || "").trim(), cantidad, horas_op, horas_inop }))
+      .filter((x) => x.equipo && Number(x.cantidad) > 0);
+    try {
+      const r = await api("guardarRecursos", { parte_id: p.id, personal, equipos });
+      p.personal = r.parte.personal; p.equipos = r.parte.equipos;
+      aviso(`Guardado: ${personal.reduce((a, x) => a + Number(x.cantidad), 0)} personas, ${equipos.length} equipo(s)`);
+    } catch (e) { aviso(e.message, true); }
   };
 }
 
 // ---------------------------------------------------------------- actividad + fotos
-function vActividad(parteId, reg, editable) {
-  const r = reg || {};
+const nombreFase = (f) => f ? f.charAt(0) + f.slice(1).toLowerCase() : "";
+const nombreAct = (r) => `${r.actividad || r.nombre || ""}${r.fase && !String(r.actividad || r.nombre || "").includes(" - ") ? " – " + nombreFase(r.fase) : ""}`;
+const num = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v))) ? null : Number(v);
+const r1 = (v) => Math.round(v * 10) / 10;
+const r3 = (v) => Math.round(v * 1000) / 1000;
+
+// Lista de lo programado para la fecha del parte (por cualquier capataz): de aquí se registra el avance
+async function vElegirProgramada(p) {
+  barra("Registrar avance", `Programado para ${fechaDMY(p.fecha)}`);
+  $app.innerHTML = `<p class="vacio">Buscando lo programado…</p>`;
+  let r;
+  try { r = await api("programado", { fecha: p.fecha, parte_id: p.id }); } catch (e) { aviso(e.message, true); r = { items: [] }; }
+  const ya = new Set(p.registros.map((x) => x.prog_id).filter(Boolean));
+  $app.innerHTML = `
+    <p class="suave" style="margin:2px 2px 10px">Actividades que se programaron para el ${esc(fechaDMY(p.fecha))} (de todos los frentes). Toca la que vas a registrar.</p>
+    ${r.items.length ? r.items.map((it, i) => `
+      <div class="tarjeta click prog-item ${ya.has(it.id) ? "hecho" : ""}" data-i="${i}">
+        <div class="entre"><strong>${esc(it.torre)} · ${esc(it.nombre)}</strong>${ya.has(it.id) ? `<span class="chip Enviado">En tu parte</span>` : it.registrado_por.length ? `<span class="chip">Registrado</span>` : ""}</div>
+        <div class="suave">${it.meta != null ? `Meta ${esc(it.meta)}%${it.actual != null ? ` (estaba en ${esc(it.actual)}%)` : ""}` : it.metrado != null ? `Metrado ${esc(it.metrado)} ${esc(it.unidad || "")}` : ""}
+          ${it.metrado != null && it.meta != null ? ` · ≈ ${esc(it.metrado)} ${esc(it.unidad || "")}` : ""}</div>
+        <div class="suave" style="font-size:12px">Programó: ${esc(it.programo)}${it.frente ? ` · ${esc(it.frente)}` : ""}${it.registrado_por.length ? ` · Registró: ${esc(it.registrado_por.join(", "))}` : ""}</div>
+        ${it.requerimientos ? `<div class="suave" style="font-size:12px">Requerimientos: ${esc(it.requerimientos)}</div>` : ""}
+      </div>`).join("") : `<div class="vacio">No hay actividades programadas para el ${esc(fechaDMY(p.fecha))}.</div>`}
+    <button class="btn sec" id="noProg" style="margin-bottom:30px">+ Actividad no programada</button>`;
+  $app.querySelectorAll("[data-i]").forEach((el) => (el.onclick = () => {
+    const it = r.items[Number(el.dataset.i)];
+    const mio = p.registros.find((x) => x.prog_id === it.id);
+    S.pila.pop();
+    irA(vActividad, [p.id, mio || null, true, mio ? null : it]);
+  }));
+  document.getElementById("noProg").onclick = () => { S.pila.pop(); irA(vActividad, [p.id, null, true, null]); };
+}
+
+function vActividad(parteId, reg, editable, prog) {
+  const r = { ...(reg || {}) };
+  if (prog) Object.assign(r, { torre: prog.torre, act_codigo: prog.actividad, fase: prog.fase, prog_id: prog.id });
+  const fijo = !!r.prog_id;  // torre y actividad vienen de la programación
   const acts = S.cat.actividades;
   const disciplinas = [...new Set(acts.map((a) => a.disciplina))];
-  let disc = r.disciplina || disciplinas[0];
+  let disc = r.disciplina || (acts.find((a) => a.codigo === r.act_codigo) || {}).disciplina || disciplinas[0];
   let registroId = r.id || null;
   let fotos = (r.fotos || []).map((f) => ({ ...f, src: MINIS[f.id] || "" }));
-  barra(reg ? `${r.torre} · ${r.actividad}` : "Nueva actividad", S.yo.nombre);
+  let fase = r.fase || "";
+  barra(reg ? `${r.torre} · ${nombreAct(r)}` : prog ? `${prog.torre} · ${prog.nombre}` : "Actividad no programada", S.yo.nombre);
 
   $app.innerHTML = `
     <div class="tarjeta">
+      ${prog || r.prog_id ? `<div class="aviso-prog">📅 Programada${prog ? ` por ${esc(prog.programo)}` : ""}${prog && prog.meta != null ? ` · meta ${esc(prog.meta)}%` : ""}${prog && prog.requerimientos ? `<br><small>Requerimientos: ${esc(prog.requerimientos)}</small>` : ""}</div>` : ""}
       <label>Torre</label>
-      <input id="torre" list="ltorres" placeholder="Escribe o elige (ej. T-045)" value="${esc(r.torre || "")}" autocapitalize="characters">
+      <input id="torre" list="ltorres" placeholder="Escribe o elige (ej. T121)" value="${esc(r.torre || "")}" autocapitalize="characters" ${fijo ? "readonly" : ""}>
       <datalist id="ltorres">${S.cat.torres.map((t) => `<option value="${esc(t.codigo)}">${esc([t.tramo, t.tipo].filter(Boolean).join(" · "))}</option>`).join("")}</datalist>
-      <label>Disciplina</label>
-      <div class="segmento" id="disc">${disciplinas.map((d) => `<button type="button" data-d="${esc(d)}">${esc(d.replace("Obras ", ""))}</button>`).join("")}</div>
-      <label>Actividad</label><select id="act"></select>
-      <div class="fila">
-        <div><label>Metrado del día <span id="uni"></span></label><input id="metrado" type="number" inputmode="decimal" step="any" min="0" value="${esc(r.metrado ?? "")}"></div>
-        <div><label>% avance acumulado</label><input id="avance" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(r.avance_pct ?? "")}"></div>
-      </div>
+      <div ${fijo ? "hidden" : ""}><label>Disciplina</label>
+      <div class="segmento" id="disc">${disciplinas.map((d) => `<button type="button" data-d="${esc(d)}">${esc(d.replace("Obras ", ""))}</button>`).join("")}</div></div>
+      <label>Actividad</label><select id="act" ${fijo ? "disabled" : ""}></select>
+      <div id="bloqueFase" hidden><label>Fase del pintado</label><div class="segmento fases" id="fase"></div>
+        <p class="suave" style="margin:4px 0 0;font-size:12px">La capa 3 solo se aplica si no se alcanzó el espesor requerido.</p></div>
+      <div class="ref" id="ref" hidden></div>
       <div id="bloquePatas" hidden>
-        <label>Avance por patas (% acumulado) — marca las patas trabajadas hoy</label>
+        <label>Avance acumulado por pata (%) — marca las patas trabajadas hoy</label>
         <div class="patas">${PATAS.map((k) => `
           <div class="pata" data-k="${k}">
             <label class="chk"><input type="checkbox" data-hoy="${k}"> Pata ${k}</label>
             <input type="number" inputmode="decimal" min="0" max="100" step="any" data-pct="${k}" placeholder="%">
           </div>`).join("")}</div>
-        <div class="suave" id="previo"></div>
       </div>
+      <div class="fila">
+        <div id="cajaAvance"><label>% avance acumulado</label><input id="avance" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(r.avance_pct ?? "")}"></div>
+        <div id="cajaMetrado"><label>Metrado del día <span id="uni"></span></label><input id="metrado" type="number" inputmode="decimal" step="any" min="0" value="${esc(r.metrado ?? "")}"></div>
+      </div>
+      <p class="suave" id="calc" style="margin:4px 0 0;font-size:12px"></p>
       <label>Comentario</label><textarea id="coment" placeholder="Detalle del trabajo, frente, restricciones…">${esc(r.comentario || "")}</textarea>
-      <div class="gps" id="gps">📍 Obteniendo ubicación…</div>
     </div>
     <div class="tarjeta">
       <div class="entre"><h2 style="margin:0">Fotos</h2><span class="suave" id="nfotos"></span></div>
-      <div id="selPata" hidden><label>¿De qué pata es la foto?</label><div class="segmento" id="pataFoto"></div>
+      <div id="selPata" hidden><label>¿De qué pata son las fotos?</label><div class="segmento" id="pataFoto"></div>
         <p class="suave" id="pataAyuda" style="margin:6px 0 0"></p></div>
       <div class="fotos" id="fotos"></div>
-      ${editable ? `<input type="file" id="cam" accept="image/*" capture="environment" hidden>
-        <input type="file" id="gal" accept="image/*" multiple hidden>
-        <div class="fila"><button class="btn ambar" id="bcam" type="button">📷 Tomar foto</button>
-        <button class="btn sec" id="bgal" type="button">🖼 Galería</button></div>` : ""}
+      ${editable ? `<input type="file" id="gal" accept="image/*" multiple hidden>
+        <button class="btn ambar" id="bgal" type="button">🖼 Cargar imágenes</button>` : ""}
     </div>
     ${editable ? `<button class="btn" id="guardar">Guardar actividad</button>
       ${registroId ? `<button class="btn peligro" id="borrar">Eliminar actividad</button>` : ""}` : ""}
     <div style="height:30px"></div>`;
 
   const selAct = document.getElementById("act");
+  const bloque = document.getElementById("bloquePatas");
+  const inpAvance = document.getElementById("avance"), inpMetrado = document.getElementById("metrado");
+  const actual = () => acts.find((x) => x.codigo === selAct.value);
+  let previo = null, consultaPrevio = 0, claveActual = null, pataFoto = null;
+
   const pintarDisc = () => {
     document.querySelectorAll("#disc button").forEach((b) => b.classList.toggle("activo", b.dataset.d === disc));
-    const lista = acts.filter((a) => a.disciplina === disc);
+    const lista = acts.filter((a) => a.disciplina === disc || a.codigo === r.act_codigo);
     selAct.innerHTML = `<option value="">— Elegir actividad —</option>` +
       lista.map((a) => `<option value="${esc(a.codigo)}" ${a.codigo === r.act_codigo ? "selected" : ""}>${esc(a.nombre)}</option>`).join("");
-    pintarUnidad();
+    cambioActividad();
   };
-  const pintarUnidad = () => {
-    const a = acts.find((x) => x.codigo === selAct.value);
+  const pintarFases = () => {
+    const a = actual();
+    document.getElementById("bloqueFase").hidden = !(a && a.fases);
+    if (!(a && a.fases)) { fase = ""; return; }
+    document.getElementById("fase").innerHTML = a.fases.map((f) =>
+      `<button type="button" data-f="${esc(f)}" class="${f === fase ? "activo" : ""}">${esc(nombreFase(f))}</button>`).join("");
+    document.querySelectorAll("[data-f]").forEach((b) => (b.onclick = () => {
+      if (!editable || (fijo && prog && prog.fase)) return;
+      fase = b.dataset.f; pintarFases(); consultar();
+    }));
+  };
+  const cambioActividad = () => {
+    const a = actual();
+    const modo = a ? a.modo : "";
     document.getElementById("uni").textContent = a && a.unidad ? `(${a.unidad})` : "";
-    configurarPatas(a);
+    bloque.hidden = modo !== "patas";
+    document.getElementById("cajaAvance").hidden = !modo || modo === "metrado";
+    document.getElementById("cajaMetrado").hidden = !modo || modo === "pct";
+    inpAvance.readOnly = modo === "patas";
+    inpMetrado.readOnly = modo === "patas";
+    pintarFases();
+    consultar();
   };
-  // ---- avance por patas
-  let previo = null, consultaPrevio = 0, claveActual = null;
-  const bloque = document.getElementById("bloquePatas");
-  const inpAvance = document.getElementById("avance");
-  let pataFoto = null;
-  const pintarSelPata = () => {
+
+  // ---- avance anterior (app + Matriz) y metrado de oferta
+  async function consultar() {
+    const a = actual();
+    const torre = document.getElementById("torre").value.trim().toUpperCase();
+    const ref = document.getElementById("ref");
+    if (!a || !torre || (a.fases && !fase)) { ref.hidden = true; previo = null; claveActual = null; prepararPatas(); recalcular(); return; }
+    const clave = [torre, a.codigo, fase].join("|");
+    if (claveActual === clave) return;
+    claveActual = clave;
+    ref.hidden = false; ref.textContent = "Buscando avance anterior…";
+    const turno = ++consultaPrevio;
+    let res = null;
+    try { res = await api("avancePrevio", { torre, actividad: a.codigo, fase, excluir: registroId }); } catch { res = null; }
+    if (turno !== consultaPrevio) return;
+    previo = res;
+    const u = a.unidad || "";
+    const lineas = [];
+    if (!previo || (previo.avance == null && !previo.acumulado && !PATAS.some((k) => previo.patas[k] != null))) lineas.push("Sin avance anterior: es el primer registro.");
+    else if (a.modo === "patas") lineas.push(`<b>Acumulado anterior:</b> ${(previo.aplican || PATAS).map((k) => `${k} ${previo.patas[k] ?? 0}%`).join(" · ")} → <b>${previo.avance ?? 0}%</b>`);
+    else if (a.modo === "pct") lineas.push(`<b>Acumulado anterior:</b> ${previo.avance ?? 0}%`);
+    else lineas.push(`<b>Acumulado anterior:</b> ${r3(previo.acumulado || 0)} ${esc(u)}`);
+    if (previo && previo.fecha && lineas[0].startsWith("<b>")) lineas[0] += ` <small>(${previo.fuente === "matriz" ? "Matriz" : "último registro"} ${fechaDMY(String(previo.fecha).slice(0, 10))})</small>`;
+    if (a.modo !== "pct") lineas.push(previo && previo.oferta ? `<b>Metrado de oferta:</b> ${r3(previo.oferta)} ${esc(u)}` : `<span class="suave">Sin metrado de oferta en la Matriz.</span>`);
+    if (a.modo === "patas" && previo && previo.aplican && previo.aplican.length < 4) lineas.push(`<small>Patas que aplican: ${previo.aplican.join(", ")}</small>`);
+    ref.innerHTML = lineas.join("<br>");
+    prepararPatas();
+    recalcular();
+  }
+
+  const aplican = () => (previo && previo.aplican) || PATAS;
+  function prepararPatas() {
+    if (bloque.hidden) { pintarSelPata(); return; }
+    const a = actual(), mismoReg = a && a.codigo === r.act_codigo && (r.fase || "") === fase;
+    PATAS.forEach((k) => {
+      const chk = bloque.querySelector(`[data-hoy="${k}"]`), inp = bloque.querySelector(`[data-pct="${k}"]`);
+      const ap = aplican().includes(k);
+      chk.disabled = !editable || !ap;
+      chk.checked = ap && mismoReg && (r.patas_hoy || []).includes(k);
+      inp.dataset.prev = previo && previo.patas[k] != null ? previo.patas[k] : 0;
+      inp.value = !ap ? "" : chk.checked && r.patas && r.patas[k] != null ? r.patas[k] : inp.dataset.prev;
+      inp.placeholder = ap ? "%" : "N/A";
+      marcarPata(k, false);
+    });
+  }
+  const marcarPata = (k, recalc = true) => {
+    const chk = bloque.querySelector(`[data-hoy="${k}"]`), inp = bloque.querySelector(`[data-pct="${k}"]`);
+    inp.disabled = !chk.checked || !editable;
+    inp.closest(".pata").classList.toggle("activa", chk.checked);
+    inp.closest(".pata").classList.toggle("na", !aplican().includes(k));
+    if (!chk.checked && aplican().includes(k)) inp.value = inp.dataset.prev ?? 0;
+    if (recalc) recalcular();
+  };
+  PATAS.forEach((k) => {
+    bloque.querySelector(`[data-hoy="${k}"]`).onchange = () => { marcarPata(k); if (bloque.querySelector(`[data-hoy="${k}"]`).checked) bloque.querySelector(`[data-pct="${k}"]`).select(); };
+    bloque.querySelector(`[data-pct="${k}"]`).oninput = (e) => { if (Number(e.target.value) > 100) e.target.value = 100; recalcular(); };
+  });
+  inpAvance.oninput = () => { if (Number(inpAvance.value) > 100) inpAvance.value = 100; recalcular(); };
+  inpMetrado.oninput = () => recalcular();
+
+  // Calcula avance total y metrado del día
+  let calculo = { anterior: null };
+  function recalcular() {
+    pintarSelPata();
+    const a = actual(), calc = document.getElementById("calc");
+    calc.textContent = "";
+    if (!a) return;
+    const oferta = previo && previo.oferta;
+    if (a.modo === "patas") {
+      const ks = aplican();
+      const ant = ks.reduce((x, k) => x + (num(previo && previo.patas[k]) || 0), 0) / ks.length;
+      const nue = ks.reduce((x, k) => x + (num(bloque.querySelector(`[data-pct="${k}"]`).value) || 0), 0) / ks.length;
+      inpAvance.value = r1(nue);
+      inpMetrado.value = oferta ? Math.max(0, r3((nue - ant) / 100 * oferta)) : "";
+      calculo.anterior = r1(ant);
+      calc.textContent = `Avance de hoy: +${r1(nue - ant)}%` + (oferta ? ` × ${r3(oferta)} ${a.unidad || ""} = ${inpMetrado.value} ${a.unidad || ""}` : " (sin metrado de oferta)");
+    } else if (a.modo === "pct") {
+      calculo.anterior = previo ? num(previo.avance) : null;
+      if (inpAvance.value !== "" && calculo.anterior != null) calc.textContent = `Avance de hoy: +${r1(Number(inpAvance.value) - calculo.anterior)}%`;
+    } else {
+      const acum = (previo && previo.acumulado) || 0, hoyM = num(inpMetrado.value) || 0;
+      calculo.anterior = oferta ? r1(acum / oferta * 100) : null;
+      if (oferta) { inpAvance.value = r1(Math.min(100, (acum + hoyM) / oferta * 100)); calc.textContent = `Acumulado con hoy: ${r3(acum + hoyM)} de ${r3(oferta)} ${a.unidad || ""} (${inpAvance.value}%)`; }
+      else if (acum || hoyM) calc.textContent = `Acumulado con hoy: ${r3(acum + hoyM)} ${a.unidad || ""}`;
+    }
+  }
+
+  const patasHoy = () => bloque.hidden ? [] : PATAS.filter((k) => bloque.querySelector(`[data-hoy="${k}"]`).checked);
+  function pintarSelPata() {
     const sel = document.getElementById("selPata");
     if (!sel) return;
     sel.hidden = bloque.hidden;
     if (bloque.hidden) { pataFoto = null; return; }
-    const hoy = PATAS.filter((k) => bloque.querySelector(`[data-hoy="${k}"]`).checked);
+    const hoy = patasHoy();
     if (!hoy.includes(pataFoto)) pataFoto = hoy.length === 1 ? hoy[0] : null;
-    document.getElementById("pataFoto").innerHTML = hoy.map((k) =>
-      `<button type="button" data-pf="${k}" class="${k === pataFoto ? "activo" : ""}">Pata ${k}</button>`).join("");
+    document.getElementById("pataFoto").innerHTML = hoy.map((k) => {
+      const n = fotos.filter((f) => f.pata === k && !f.subiendo).length;
+      return `<button type="button" data-pf="${k}" class="${k === pataFoto ? "activo" : ""}">Pata ${k} <small>${n ? `(${n})` : "⚠"}</small></button>`;
+    }).join("");
+    const faltan = hoy.filter((k) => !fotos.some((f) => f.pata === k));
     document.getElementById("pataAyuda").textContent = !hoy.length ? "Primero marca arriba las patas trabajadas hoy."
-      : pataFoto ? `Las fotos se guardarán como Pata ${pataFoto}.` : "Toca la pata antes de tomar la foto.";
+      : !pataFoto ? "Toca la pata y luego carga sus fotos."
+      : `Las imágenes se guardarán como Pata ${pataFoto}.` + (faltan.length ? ` Falta foto de: ${faltan.join(", ")}.` : " ✔ Todas las patas tienen foto.");
     document.querySelectorAll("[data-pf]").forEach((b) => (b.onclick = () => { pataFoto = b.dataset.pf; pintarSelPata(); }));
-  };
-  const recalcular = () => {
-    pintarSelPata();
-    if (bloque.hidden) return;
-    const vals = PATAS.map((k) => Number(bloque.querySelector(`[data-pct="${k}"]`).value) || 0);
-    inpAvance.value = Math.round(vals.reduce((x, y) => x + y, 0) / PATAS.length * 10) / 10;
-  };
-  const marcarPata = (k) => {
-    const hoyChk = bloque.querySelector(`[data-hoy="${k}"]`), pct = bloque.querySelector(`[data-pct="${k}"]`);
-    pct.disabled = !hoyChk.checked || !editable;
-    pct.closest(".pata").classList.toggle("activa", hoyChk.checked);
-    if (!hoyChk.checked) pct.value = previo && previo.patas[k] != null ? previo.patas[k] : (r.patas && r.patas[k] != null && !(r.patas_hoy || []).includes(k) ? r.patas[k] : "");
-    recalcular();
-  };
-  PATAS.forEach((k) => {
-    bloque.querySelector(`[data-hoy="${k}"]`).onchange = () => { marcarPata(k); if (bloque.querySelector(`[data-hoy="${k}"]`).checked) bloque.querySelector(`[data-pct="${k}"]`).focus(); };
-    bloque.querySelector(`[data-pct="${k}"]`).oninput = (e) => { if (Number(e.target.value) > 100) e.target.value = 100; recalcular(); };
-  });
-  async function configurarPatas(a) {
-    const conPatas = !!(a && a.por_patas);
-    bloque.hidden = !conPatas;
-    inpAvance.readOnly = conPatas;
-    inpAvance.title = conPatas ? "Se calcula con el promedio de las 4 patas" : "";
-    if (!conPatas) { claveActual = null; pintarSelPata(); return; }
-    const torreSel = document.getElementById("torre").value.trim().toUpperCase();
-    if (claveActual === torreSel + "|" + a.codigo) return;  // misma torre y actividad: no tocar lo ya marcado
-    claveActual = torreSel + "|" + a.codigo;
-    // valores actuales del registro (si se está editando)
-    PATAS.forEach((k) => {
-      const hoyChk = bloque.querySelector(`[data-hoy="${k}"]`);
-      hoyChk.checked = a.codigo === r.act_codigo && (r.patas_hoy || []).includes(k);
-      bloque.querySelector(`[data-pct="${k}"]`).value = a.codigo === r.act_codigo && r.patas && r.patas[k] != null ? r.patas[k] : "";
-      hoyChk.disabled = !editable;
-    });
-    const torre = document.getElementById("torre").value.trim().toUpperCase();
-    const prev = document.getElementById("previo");
-    previo = null;
-    const turno = ++consultaPrevio;  // descarta respuestas viejas si el usuario cambia rápido de torre o actividad
-    if (torre) {
-      prev.textContent = "Buscando avance anterior…";
-      let res = null;
-      try { res = await api("avancePrevio", { torre, actividad: a.codigo, excluir: registroId }); } catch { res = null; }
-      if (turno !== consultaPrevio) return;
-      previo = res;
-      const conPatas = previo && PATAS.some((k) => previo.patas[k] != null);
-      prev.textContent = !previo || !previo.fecha ? "Sin avance anterior para esta torre y actividad."
-        : conPatas ? `Último avance (${fechaDMY(previo.fecha)}): ` + PATAS.map((k) => `${k} ${previo.patas[k] ?? 0}%`).join(" · ")
-        : `Último avance (${fechaDMY(previo.fecha)}): ${previo.avance ?? 0}% total, sin detalle por patas.`;
-    } else prev.textContent = "Elige la torre para ver el avance anterior.";
-    PATAS.forEach(marcarPata);
   }
-  document.getElementById("torre").addEventListener("change", () => pintarUnidad());
-  document.querySelectorAll("#disc button").forEach((b) => (b.onclick = () => { disc = b.dataset.d; pintarDisc(); }));
-  selAct.onchange = pintarUnidad;
-  pintarDisc();
 
-  pedirGPS().then((g) => {
-    const el = document.getElementById("gps");
-    if (el) el.textContent = g ? `📍 ${g.utm.texto} (±${g.prec} m)` : "📍 Sin ubicación (activa el GPS y da permiso al navegador)";
-  });
+  document.getElementById("torre").addEventListener("change", () => { claveActual = null; consultar(); });
+  document.querySelectorAll("#disc button").forEach((b) => (b.onclick = () => { disc = b.dataset.d; pintarDisc(); }));
+  selAct.onchange = () => { fase = ""; claveActual = null; cambioActividad(); };
+  pintarDisc();
 
   const datos = () => {
     const codigo = document.getElementById("torre").value.trim().toUpperCase();
     const torre = S.cat.torres.find((t) => t.codigo.toUpperCase() === codigo);
+    const a = actual();
     return {
-      torre, actividad: acts.find((a) => a.codigo === selAct.value),
+      torre, actividad: a,
       cuerpo: {
-        torre: torre?.codigo, actividad: selAct.value,
-        metrado: document.getElementById("metrado").value, avance_pct: document.getElementById("avance").value,
-        comentario: document.getElementById("coment").value, lat: S.gps?.lat, lon: S.gps?.lon, utm: S.gps?.utm,
+        torre: torre?.codigo, actividad: selAct.value, fase, prog_id: r.prog_id || "",
+        metrado: a && a.modo === "pct" ? "" : inpMetrado.value, avance_pct: inpAvance.value, avance_anterior: calculo.anterior ?? "",
+        comentario: document.getElementById("coment").value,
         ...(bloque.hidden ? {} : {
-          patas: Object.fromEntries(PATAS.map((k) => [k, bloque.querySelector(`[data-pct="${k}"]`).value])),
-          patas_hoy: PATAS.filter((k) => bloque.querySelector(`[data-hoy="${k}"]`).checked),
+          patas: Object.fromEntries(PATAS.map((k) => [k, aplican().includes(k) ? bloque.querySelector(`[data-pct="${k}"]`).value || "0" : ""])),
+          patas_hoy: patasHoy(),
         }),
       },
     };
@@ -566,8 +764,10 @@ function vActividad(parteId, reg, editable) {
     const d = datos();
     if (!d.torre) throw new Error("Elige una torre válida de la lista.");
     if (!d.actividad) throw new Error("Elige la actividad.");
+    if (d.actividad.fases && !fase) throw new Error("Elige la fase del pintado.");
     if (d.cuerpo.patas_hoy && !d.cuerpo.patas_hoy.length) throw new Error("Marca al menos una pata trabajada hoy.");
-    if (d.cuerpo.patas_hoy && d.cuerpo.patas_hoy.some((k) => d.cuerpo.patas[k] === "")) throw new Error("Escribe el % de cada pata marcada.");
+    if (d.actividad.modo === "pct" && d.cuerpo.avance_pct === "") throw new Error("Escribe el % de avance acumulado.");
+    if (d.actividad.modo === "metrado" && d.cuerpo.metrado === "") throw new Error("Escribe el metrado del día.");
     if (registroId) await api("editarRegistro", { id: registroId, ...d.cuerpo });
     else registroId = (await api("crearRegistro", { parte_id: parteId, ...d.cuerpo })).registro_id;
     if (!silencioso) aviso("Actividad guardada");
@@ -582,16 +782,15 @@ function vActividad(parteId, reg, editable) {
         ${f.subiendo ? `<div class="cargando">Subiendo…</div>` : ""}
         ${f.estado_subida ? `<span class="chip estado ${esc(f.estado_subida)}" title="${esc(f.error || "")}">${f.estado_subida === "subida" ? "✔ en Drive" : "sin subir"}</span>` : ""}
         ${editable && f.id ? `<button class="x" data-i="${i}" type="button">✕</button>` : ""}
-      </div>`).join("") || `<p class="suave" style="grid-column:1/-1">Toma fotos de la actividad: quedan con sello de torre, actividad, fecha, hora y GPS.</p>`;
+      </div>`).join("") || `<p class="suave" style="grid-column:1/-1">Carga las fotos del trabajo (puedes elegir varias a la vez).${bloque.hidden ? "" : " Cada pata trabajada necesita al menos una foto."}</p>`;
     document.querySelectorAll(".foto .x").forEach((b) => (b.onclick = async () => {
       const f = fotos[Number(b.dataset.i)];
       if (!confirm("¿Eliminar esta foto del parte?")) return;
-      try { await api("borrarFoto", { id: f.id }); fotos = fotos.filter((x) => x !== f); pintarFotos(); }
+      try { await api("borrarFoto", { id: f.id }); fotos = fotos.filter((x) => x !== f); pintarFotos(); pintarSelPata(); }
       catch (e) { aviso(e.message, true); }
     }));
   };
   pintarFotos();
-  // Miniaturas de fotos ya guardadas (se piden a Drive una por una)
   (async () => {
     for (const f of fotos.filter((x) => !x.src && x.id)) {
       try { f.src = MINIS[f.id] = (await api("miniatura", { id: f.id })).imagen; } catch { f.src = ""; }
@@ -602,39 +801,38 @@ function vActividad(parteId, reg, editable) {
   if (!editable) { $app.querySelectorAll("input,select,textarea").forEach((e) => (e.disabled = true)); return; }
 
   async function agregarFotos(archivos) {
-    if (!bloque.hidden && !pataFoto) return aviso("Elige primero de qué pata es la foto.", true);
-    let d;
-    try { d = await guardar(true); } catch (e) { return aviso(e.message, true); }
-    d.pata = bloque.hidden ? null : pataFoto;
-    d.pctPata = d.pata ? d.cuerpo.patas[d.pata] : null;
-    if (!S.gps) await pedirGPS();
+    if (!bloque.hidden && !pataFoto) return aviso("Elige primero de qué pata son las fotos.", true);
+    try { await guardar(true); } catch (e) { return aviso(e.message, true); }
+    const pata = bloque.hidden ? null : pataFoto;
     for (const archivo of archivos) {
-      const tomada = ahoraLocal();
-      const item = { src: URL.createObjectURL(archivo), subiendo: true, pata: d.pata };
+      const item = { src: URL.createObjectURL(archivo), subiendo: true, pata };
       fotos.push(item); pintarFotos();
       try {
-        const blob = await sellarFoto(archivo, d, tomada);
-        item.src = URL.createObjectURL(blob);
-        const imagen = await aBase64(blob);
-        const r = await api("subirFoto", { registro_id: registroId, imagen, tomada, lat: S.gps?.lat, lon: S.gps?.lon, utm: S.gps?.utm, pata: d.pata });
-        Object.assign(item, r.foto, { subiendo: false });
-        MINIS[r.foto.id] = item.src = imagen;
+        const imagen = await aBase64(await reducirFoto(archivo));
+        const res = await api("subirFoto", { registro_id: registroId, imagen, tomada: ahoraLocal(), pata });
+        Object.assign(item, res.foto, { subiendo: false });
+        MINIS[res.foto.id] = item.src = imagen;
       } catch (e) {
         fotos = fotos.filter((x) => x !== item);
         aviso("No se pudo subir la foto: " + e.message, true);
       }
-      pintarFotos();
+      pintarFotos(); pintarSelPata();
     }
   }
-  const cam = document.getElementById("cam"), gal = document.getElementById("gal");
-  const listo = () => { if (!bloque.hidden && !pataFoto) { aviso("Elige primero de qué pata es la foto.", true); return false; } return true; };
-  document.getElementById("bcam").onclick = () => listo() && cam.click();
-  document.getElementById("bgal").onclick = () => listo() && gal.click();
-  cam.onchange = () => { agregarFotos([...cam.files]); cam.value = ""; };
+  const gal = document.getElementById("gal");
+  document.getElementById("bgal").onclick = () => {
+    if (!bloque.hidden && !pataFoto) return aviso("Elige primero de qué pata son las fotos.", true);
+    gal.click();
+  };
   gal.onchange = () => { agregarFotos([...gal.files]); gal.value = ""; };
 
   document.getElementById("guardar").onclick = async () => {
-    try { await guardar(); history.back(); } catch (e) { aviso(e.message, true); }
+    try {
+      const d = await guardar(true);
+      const faltan = (d.cuerpo.patas_hoy || []).filter((k) => !fotos.some((f) => f.pata === k));
+      if (faltan.length) return aviso(`Guardado, pero falta cargar las fotos de la pata ${faltan.join(", ")}. Sin ellas no se podrá enviar el parte.`, true);
+      aviso("Actividad guardada"); history.back();
+    } catch (e) { aviso(e.message, true); }
   };
   const borrar = document.getElementById("borrar");
   if (borrar) borrar.onclick = async () => {
@@ -645,98 +843,46 @@ function vActividad(parteId, reg, editable) {
 
 const aBase64 = (blob) => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = mal; r.readAsDataURL(blob); });
 
-// Logo de la empresa (archivo logo.png junto a la app). Si no existe, la foto sale sin logo.
-let LOGO = null;
-const cargarLogo = () => new Promise((ok) => {
-  const i = new Image();
-  i.onload = () => { LOGO = i; ok(i); };
-  i.onerror = () => ok(null);
-  i.src = "logo.png?v=" + Date.now().toString().slice(0, 7);
-});
-
-// Reduce la foto a 1920 px y le pone el sello: logo arriba a la derecha y datos abajo.
-async function sellarFoto(archivo, d, tomada) {
+// Las fotos se suben tal como están (sin sello): solo se reducen a 2560 px para que suban rápido.
+async function reducirFoto(archivo) {
   let img;
   try { img = await createImageBitmap(archivo, { imageOrientation: "from-image" }); }
   catch { img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = mal; i.src = URL.createObjectURL(archivo); }); }
-  const max = 1920, k = Math.min(1, max / Math.max(img.width, img.height));
-  const w = Math.round(img.width * k), h = Math.round(img.height * k);
+  const max = 2560, k = Math.min(1, max / Math.max(img.width, img.height));
   const cv = document.createElement("canvas");
-  cv.width = w; cv.height = h;
-  const ctx = cv.getContext("2d");
-  ctx.drawImage(img, 0, 0, w, h);
-  const base = Math.min(w, h);
-
-  // Logo arriba a la derecha, sobre una placa blanca para que se lea sobre cualquier fondo
-  if (LOGO === null) await cargarLogo();
-  if (LOGO) {
-    const maxW = w * 0.30, maxH = h * 0.14;
-    const esc2 = Math.min(maxW / LOGO.width, maxH / LOGO.height);
-    const lw = LOGO.width * esc2, lh = LOGO.height * esc2, m = base * 0.03;
-    ctx.save();
-    ctx.shadowColor = "rgba(255,255,255,0.55)"; ctx.shadowBlur = Math.max(4, base * 0.006);
-    ctx.drawImage(LOGO, w - lw - m, m, lw, lh);
-    ctx.restore();
-  }
-
-  // Datos abajo
-  const fs = Math.max(22, Math.round(base / 24));
-  const [f, hm] = [tomada.slice(0, 10), tomada.slice(11, 16)];
-  const lineas = [
-    { t: `${d.torre.codigo}  ·  ${d.actividad.nombre}`, b: true },
-    ...(d.pata ? [{ t: `Pata ${d.pata}${d.pctPata !== "" && d.pctPata != null ? `  ·  Avance ${d.pctPata}%` : ""}`, b: true }] : []),
-    { t: `${fechaDMY(f)} ${hm}` },
-    { t: S.gps ? S.gps.utm.texto : "Sin ubicación GPS" },
-    { t: `${S.proyecto.nombre}  ·  ${S.yo.nombre}`, chico: true },
-  ];
-  const alto = lineas.reduce((acc, l) => acc + (l.chico ? fs * 0.8 : fs) * 1.3, 0) + fs * 0.9;
-  ctx.fillStyle = "rgba(0,0,0,0.6)";
-  ctx.fillRect(0, h - alto, w, alto);
-  ctx.fillStyle = "#fff";
-  ctx.textBaseline = "top";
-  ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 3;
-  let y = h - alto + fs * 0.45;
-  for (const l of lineas) {
-    const tam = l.chico ? Math.round(fs * 0.8) : fs;
-    ctx.font = `${l.b ? 700 : 600} ${tam}px system-ui, -apple-system, Roboto, sans-serif`;
-    ctx.fillText(l.t, fs * 0.6, y, w - fs * 1.2);
-    y += tam * 1.3;
-  }
-  return new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.85));
-}
-
-function redondeado(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); ctx.fill();
+  cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+  cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+  return new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.9));
 }
 
 // ---------------------------------------------------------------- programación de mañana
+// Por actividad: torre, actividad (y fase), avance que se espera alcanzar como % promedio de la torre y lo que se
+// requiere de la empresa. El metrado se calcula solo: (meta − avance actual) × metrado de oferta.
 function pestañaProgramacion(c, p, editable) {
   const acts = S.cat.actividades;
   const manana = (() => { const d = new Date(p.fecha + "T12:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
   let items = p.programacion.map((x) => ({ ...x }));
   const fechaProg = (p.programacion[0] && p.programacion[0].fecha_programada) || manana;
+  const cache = S.cachePrevio = S.cachePrevio || {};
   const opcionesAct = (sel) => `<option value="">— Actividad —</option>` + [...new Set(acts.map((a) => a.disciplina))].map((dsc) =>
     `<optgroup label="${esc(dsc)}">${acts.filter((a) => a.disciplina === dsc).map((a) =>
       `<option value="${esc(a.codigo)}" ${a.codigo === sel ? "selected" : ""}>${esc(a.nombre)}</option>`).join("")}</optgroup>`).join("");
   const tarjeta = (it, i) => {
     const a = acts.find((x) => x.codigo === it.actividad);
+    const conMeta = a && a.modo !== "metrado";
     return `<div class="tarjeta prog" data-i="${i}">
       <div class="entre"><b>Actividad ${i + 1}</b>${editable ? `<button class="quitar" data-quitar="${i}" type="button" style="width:40px">×</button>` : ""}</div>
       <div class="fila">
-        <div style="flex:.8"><label>Torre</label><input data-c="torre" list="ltorresP" value="${esc(it.torre || "")}" autocapitalize="characters" placeholder="T-046"></div>
+        <div style="flex:.8"><label>Torre</label><input data-c="torre" list="ltorresP" value="${esc(it.torre || "")}" autocapitalize="characters" placeholder="T121"></div>
         <div style="flex:1.6"><label>Actividad</label><select data-c="actividad">${opcionesAct(it.actividad)}</select></div>
       </div>
-      ${a && a.por_patas ? `<label>Patas a intervenir</label><div class="patas-chips">${PATAS.map((k) =>
-        `<label class="chk chip-pata"><input type="checkbox" data-pata="${k}" ${(it.patas || []).includes(k) ? "checked" : ""}> ${k}</label>`).join("")}</div>
-        <label>Avance que se espera alcanzar en esas patas (%)</label>
-        <input data-c="meta" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(it.meta ?? 100)}">` : ""}
-      <div class="fila">
-        <div><label>Metrado prog. ${a && a.unidad ? `(${esc(a.unidad)})` : ""}</label><input data-c="metrado" type="number" inputmode="decimal" step="any" min="0" value="${esc(it.metrado ?? "")}"></div>
-        <div><label>Personal (cant.)</label><input data-c="personal" type="number" inputmode="numeric" min="0" value="${esc(it.personal ?? "")}"></div>
-      </div>
-      <label>Observaciones / requerimientos</label><input data-c="observaciones" value="${esc(it.observaciones || "")}" placeholder="Materiales, equipos, permisos…">
+      ${a && a.fases ? `<label>Fase</label><select data-c="fase"><option value="">— Fase —</option>${a.fases.map((f) => `<option value="${esc(f)}" ${f === it.fase ? "selected" : ""}>${esc(nombreFase(f))}</option>`).join("")}</select>` : ""}
+      <p class="suave ref-prog" data-ref="${i}" style="margin:6px 0 0;font-size:12px"></p>
+      ${conMeta ? `<div class="fila">
+        <div><label>Avance esperado (% promedio de la torre)</label><input data-c="meta" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(it.meta ?? 100)}"></div>
+        ${a.modo === "patas" ? `<div><label>Metrado ${a.unidad ? `(${esc(a.unidad)})` : ""}</label><input data-c="metrado" type="number" readonly value="${esc(it.metrado ?? "")}"></div>` : ""}
+      </div>` : a ? `<label>Metrado a ejecutar ${a.unidad ? `(${esc(a.unidad)})` : ""}</label><input data-c="metrado" type="number" inputmode="decimal" step="any" min="0" value="${esc(it.metrado ?? "")}">` : ""}
+      <label>Requerimientos a la empresa</label><textarea data-c="requerimientos" rows="2" placeholder="Materiales, equipos, personal, transporte, permisos…">${esc(it.requerimientos || "")}</textarea>
     </div>`;
   };
   const leer = () => {
@@ -744,38 +890,75 @@ function pestañaProgramacion(c, p, editable) {
       const it = items[Number(el.dataset.i)];
       el.querySelectorAll("[data-c]").forEach((i) => (it[i.dataset.c] = i.value.trim()));
       it.torre = (it.torre || "").toUpperCase();
-      it.patas = [...el.querySelectorAll("[data-pata]:checked")].map((x) => x.dataset.pata);
     });
+  };
+  // Avance actual de la torre y metrado de oferta, para mostrar la referencia y calcular el metrado
+  const referencia = async (i) => {
+    const it = items[i], a = acts.find((x) => x.codigo === it.actividad), el = c.querySelector(`[data-ref="${i}"]`);
+    if (!el) return;
+    if (!a || !it.torre || (a.fases && !it.fase)) { el.textContent = ""; return; }
+    const clave = [it.torre, a.codigo, it.fase || ""].join("|");
+    if (!cache[clave]) {
+      el.textContent = "Buscando avance actual…";
+      try { cache[clave] = await api("avancePrevio", { torre: it.torre, actividad: a.codigo, fase: it.fase || "" }); } catch { cache[clave] = null; }
+    }
+    const pv = cache[clave], el2 = c.querySelector(`[data-ref="${i}"]`);
+    if (!el2) return;
+    if (a.modo === "metrado") {
+      el2.textContent = pv ? `Acumulado: ${r3(pv.acumulado || 0)} ${a.unidad || ""}${pv.oferta ? ` de ${r3(pv.oferta)} (oferta)` : ""}` : "";
+      return;
+    }
+    it.actual = pv && pv.avance != null ? pv.avance : 0;
+    const meta = num(c.querySelector(`.prog[data-i="${i}"] [data-c="meta"]`)?.value);
+    let txt = `Avance actual: ${it.actual}%`;
+    if (a.modo === "patas" && pv && pv.patas && PATAS.some((k) => pv.patas[k] != null)) txt += ` (${(pv.aplican || PATAS).map((k) => `${k} ${pv.patas[k] ?? 0}%`).join(" · ")})`;
+    if (a.modo === "patas") {
+      const inp = c.querySelector(`.prog[data-i="${i}"] [data-c="metrado"]`);
+      if (pv && pv.oferta && meta != null) {
+        it.metrado = Math.max(0, r3((meta - it.actual) / 100 * pv.oferta));
+        txt += ` · Oferta ${r3(pv.oferta)} ${a.unidad || ""}`;
+      } else { it.metrado = ""; txt += " · sin metrado de oferta"; }
+      if (inp) inp.value = it.metrado;
+    }
+    if (meta != null && meta < it.actual) txt += " ⚠ la meta es menor que el avance actual";
+    el2.textContent = txt;
   };
   const pintar = () => {
     c.innerHTML = `
       <div class="tarjeta">
         <label>Fecha programada</label><input type="date" id="fprog" value="${esc(fechaProg)}" ${editable ? "" : "disabled"}>
-        <p class="suave" style="margin:8px 0 0">Registra lo que tu frente ejecutará ese día. Con esto se arma la programación diaria del proyecto.</p>
+        <p class="suave" style="margin:8px 0 0">Lo que se ejecutará ese día. Quien registre el avance ese día verá esta programación, aunque sea otro supervisor.</p>
       </div>
       <datalist id="ltorresP">${S.cat.torres.map((t) => `<option value="${esc(t.codigo)}">`).join("")}</datalist>
       ${items.length ? items.map(tarjeta).join("") : `<div class="vacio">Sin actividades programadas.</div>`}
       ${editable ? `<div class="fila"><button class="btn sec" id="copiar" type="button">↻ Continuar las de hoy</button>
         <button class="btn sec" id="otra" type="button">+ Agregar</button></div>
         <button class="btn" id="guardarProg" style="margin-bottom:70px">Guardar programación</button>` : ""}`;
-    if (!editable) { c.querySelectorAll("input,select").forEach((e) => (e.disabled = true)); return; }
-    c.querySelectorAll('[data-c="actividad"]').forEach((sel) => (sel.onchange = () => { leer(); pintar(); }));
+    items.forEach((_, i) => referencia(i));
+    if (!editable) { c.querySelectorAll("input,select,textarea").forEach((e) => (e.disabled = true)); return; }
+    c.querySelectorAll('[data-c="actividad"],[data-c="fase"]').forEach((sel) => (sel.onchange = () => { leer(); pintar(); }));
+    c.querySelectorAll('[data-c="torre"]').forEach((inp) => (inp.onchange = () => { leer(); referencia(Number(inp.closest(".prog").dataset.i)); }));
+    c.querySelectorAll('[data-c="meta"]').forEach((inp) => (inp.oninput = () => {
+      if (Number(inp.value) > 100) inp.value = 100;
+      leer(); referencia(Number(inp.closest(".prog").dataset.i));
+    }));
     c.querySelectorAll("[data-quitar]").forEach((b) => (b.onclick = () => { leer(); items.splice(Number(b.dataset.quitar), 1); pintar(); }));
-    document.getElementById("otra").onclick = () => { leer(); items.push({ patas: [] }); pintar(); c.querySelector(".prog:last-of-type input")?.focus(); };
+    document.getElementById("otra").onclick = () => { leer(); items.push({}); pintar(); c.querySelector(".prog:last-of-type input")?.focus(); };
     document.getElementById("copiar").onclick = () => {
       leer();
       const nuevos = p.registros.filter((r) => (r.avance_pct ?? 0) < 100 &&
-        !items.some((it) => it.torre === r.torre && it.actividad === r.act_codigo)).map((r) => ({
-          torre: r.torre, actividad: r.act_codigo,
-          patas: r.patas ? PATAS.filter((k) => (r.patas[k] ?? 0) < 100) : [],
+        !items.some((it) => it.torre === r.torre && it.actividad === r.act_codigo && (it.fase || "") === (r.fase || ""))).map((r) => ({
+          torre: r.torre, actividad: r.act_codigo, fase: r.fase || "", meta: 100,
         }));
       if (!nuevos.length) return aviso("No hay actividades de hoy pendientes de terminar.");
-      items.push(...nuevos); pintar(); aviso(`${nuevos.length} actividad(es) agregadas; completa metrado y personal.`);
+      items.push(...nuevos); pintar(); aviso(`${nuevos.length} actividad(es) agregadas; revisa la meta y los requerimientos.`);
     };
     document.getElementById("guardarProg").onclick = async (e) => {
       leer();
       const vacios = items.filter((it) => !it.torre || !it.actividad);
       if (vacios.length) return aviso("Cada actividad programada necesita torre y actividad.", true);
+      const sinFase = items.filter((it) => (acts.find((a) => a.codigo === it.actividad) || {}).fases && !it.fase);
+      if (sinFase.length) return aviso("Elige la fase del pintado.", true);
       const b = e.target; b.disabled = true; b.textContent = "Guardando…";
       try {
         const r = await api("guardarProgramacion", { parte_id: p.id, fecha_programada: document.getElementById("fprog").value, items });

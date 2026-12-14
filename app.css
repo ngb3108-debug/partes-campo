@@ -101,3 +101,25 @@ button.doc:active { background: #e6ecf3; }
 .doc-tx { display: flex; flex-direction: column; min-width: 0; }
 .doc-tx b { font-size: 14px; overflow-wrap: anywhere; }
 .doc-tx small { color: var(--suave); font-size: 12px; }
+/* versión 6 */
+:root { --rojo: #c5221f; }
+.aviso-prog { background: #eaf2fb; color: var(--azul); border-radius: 10px; padding: 8px 10px; font-size: 14px; font-weight: 600; }
+.aviso-prog small { font-weight: 400; color: var(--suave); }
+.ref { background: #f6f8fb; border: 1px dashed var(--borde); border-radius: 10px; padding: 8px 10px; margin-top: 10px; font-size: 14px; line-height: 1.5; }
+.ref small { color: var(--suave); }
+.pata.na { opacity: .45; }
+.segmento.fases { flex-wrap: wrap; }
+.segmento.fases button { flex: 1 0 30%; }
+.segmento label.radio { flex: 1; text-align: center; margin: 0; padding: 10px 6px; border-radius: 8px; font: 600 15px system-ui, sans-serif; color: var(--azul); cursor: pointer; }
+.segmento label.radio input { display: none; }
+.segmento label.radio.activo { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.recurso .nombre.fijo { font-size: 15px; font-weight: 600; color: var(--texto); }
+.prog-item.hecho { border-left: 4px solid var(--ok); }
+.lib { display: inline-block; border-radius: 99px; padding: 2px 9px; font-size: 12px; font-weight: 700; border: 0; }
+.lib.ok { background: #e3f3e6; color: var(--ok); }
+.lib.pend { background: #fff3d6; color: #8a5a00; }
+.lib.mal { background: #fde8e7; color: var(--error); }
+.resumen-lib { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.resumen-lib .lib { font-size: 13px; padding: 6px 12px; margin: 0; width: auto; }
+.resumen-lib .lib.sel { outline: 2px solid var(--azul2); }
+#selPata .segmento button small { font-weight: 400; }
