@@ -150,6 +150,7 @@ async function vInicio() {
   let partes = [];
   try { partes = (await api("partes")).partes; } catch (e) { aviso(e.message, true); }
   $app.innerHTML = `
+    ${seccionesInicio("partes")}
     <h2>Mis partes diarios</h2>
     ${partes.length ? "" : `<div class="vacio">Aún no tienes partes. Crea el de hoy con el botón de abajo.</div>`}
     ${partes.map((p) => `
@@ -161,6 +162,120 @@ async function vInicio() {
     <button class="btn ambar flotante" id="nuevo">+ Nuevo parte</button>`;
   $app.querySelectorAll("[data-id]").forEach((el) => (el.onclick = () => irA(vParte, [el.dataset.id, "actividades"])));
   document.getElementById("nuevo").onclick = () => irA(vCabecera, [null]);
+  conectarSecciones();
+}
+
+// Pestañas de la pantalla principal: Partes | Torres
+const seccionesInicio = (activa) => `<div class="segmento" style="margin-bottom:6px">
+  <button type="button" data-sec="partes" class="${activa === "partes" ? "activo" : ""}">📋 Mis partes</button>
+  <button type="button" data-sec="torres" class="${activa === "torres" ? "activo" : ""}">🗼 Torres</button></div>`;
+function conectarSecciones() {
+  $app.querySelectorAll("[data-sec]").forEach((b) => (b.onclick = () => {
+    const v = b.dataset.sec === "torres" ? vTorres : vInicio;
+    S.pila[S.pila.length - 1] = { vista: v, args: [] };
+    pintar();
+  }));
+}
+
+// ---------------------------------------------------------------- consulta de torres
+const pct = (v) => (v === null || v === undefined || v === "" || isNaN(v)) ? null : Math.round(Number(v) * 1000) / 10;
+const barraAvance = (v) => {
+  const p = pct(v);
+  return p === null ? `<div class="suave">Sin datos</div>` :
+    `<div class="avance"><div class="avance-barra"><div style="width:${Math.min(100, p)}%;background:${p >= 99.99 ? "var(--ok)" : "var(--azul2)"}"></div></div><b>${p}%</b></div>`;
+};
+const fechaHora = (s) => s ? `${fechaDMY(String(s).slice(0, 10))} ${String(s).slice(11, 16)}` : "";
+
+async function vTorres() {
+  barra(S.proyecto.nombre, "Consulta de torres", false);
+  $app.innerHTML = `${seccionesInicio("torres")}<p class="vacio">Cargando torres…</p>`;
+  conectarSecciones();
+  let r;
+  try { r = S.torresCache = await api("torres"); } catch (e) { aviso(e.message, true); r = S.torresCache || { torres: [] }; }
+  $app.innerHTML = `${seccionesInicio("torres")}
+    <input id="buscar" type="search" placeholder="Buscar torre (ej. 121, T20N, SAT, L02)" value="${esc(S.filtroTorres || "")}">
+    <p class="suave" style="margin:6px 2px">${r.publicado ? `Avance de la Matriz al ${esc(fechaHora(r.publicado))}` : "La Matriz aún no publicó el avance."}
+      ${r.generales ? ` · <a href="#" id="verGen">${r.generales} documento(s) generales</a>` : ""}</p>
+    <div id="lista"></div>`;
+  conectarSecciones();
+  const pintarLista = () => {
+    const q = (document.getElementById("buscar").value || "").trim().toUpperCase();
+    S.filtroTorres = q;
+    const lista = r.torres.filter((t) => !q || [t.codigo, t.tipo, t.tramo, t.estado].join(" ").toUpperCase().includes(q));
+    document.getElementById("lista").innerHTML = lista.slice(0, 120).map((t) => `
+      <div class="tarjeta click" data-t="${esc(t.codigo)}">
+        <div class="entre"><strong>${esc(t.codigo)}</strong>${t.estado ? `<span class="chip ${/CONCLU/.test(t.estado) ? "Enviado" : ""}">${esc(t.estado)}</span>` : ""}</div>
+        <div class="suave">${esc([t.tipo, t.tramo].filter(Boolean).join(" · "))}${t.docs ? ` · 📄 ${t.docs}` : ""}</div>
+        ${t.avance !== null && t.avance !== undefined ? barraAvance(t.avance) : ""}
+      </div>`).join("") + (lista.length > 120 ? `<p class="suave">Mostrando 120 de ${lista.length}. Escribe para filtrar.</p>` : "") +
+      (lista.length ? "" : `<div class="vacio">No hay torres que coincidan.</div>`);
+    document.querySelectorAll("[data-t]").forEach((el) => (el.onclick = () => irA(vTorre, [el.dataset.t])));
+  };
+  document.getElementById("buscar").oninput = pintarLista;
+  const gen = document.getElementById("verGen");
+  if (gen) gen.onclick = (e) => { e.preventDefault(); irA(vTorre, [r.torres[0]?.codigo, true]); };
+  pintarLista();
+}
+
+async function vTorre(codigo, soloGenerales) {
+  barra(soloGenerales ? "Documentos generales" : `Torre ${codigo}`, S.proyecto.nombre);
+  $app.innerHTML = `<p class="vacio">Cargando…</p>`;
+  let t;
+  try { t = await api("torre", { codigo }); } catch (e) { $app.innerHTML = `<div class="vacio">${esc(e.message)}</div>`; return; }
+  const docsHtml = (docs, vacio) => {
+    if (!docs.length) return `<p class="suave">${vacio}</p>`;
+    const grupos = {};
+    docs.forEach((d) => (grupos[d.carpeta || "(raíz)"] = grupos[d.carpeta || "(raíz)"] || []).push(d));
+    return Object.keys(grupos).sort().map((g) => `<div class="doc-grupo">${esc(g)}</div>` + grupos[g].map((d) => `
+      <button class="doc" data-doc="${esc(d.id)}" type="button">
+        <span class="doc-ic">${d.tipo === "PDF" ? "📕" : d.tipo === "Imagen" ? "🖼" : d.tipo === "Planilla" ? "📊" : d.tipo === "DWG" ? "📐" : "📄"}</span>
+        <span class="doc-tx"><b>${esc(d.nombre)}</b><small>${esc(d.tipo)} · ${d.kb >= 1024 ? (d.kb / 1024).toFixed(1) + " MB" : d.kb + " KB"} · ${esc(fechaHora(d.actualizado))}</small></span>
+      </button>`).join("")).join("");
+  };
+  if (soloGenerales) {
+    $app.innerHTML = `<div class="tarjeta">${docsHtml(t.generales, "No hay documentos generales.")}</div>`;
+  } else {
+    const i = t.info || {};
+    const fila = (k, v) => v === undefined || v === null || v === "" ? "" : `<tr><th>${k}</th><td>${esc(v)}</td></tr>`;
+    const patas = i.patas ? ["A", "B", "C", "D"].map((k) => i.patas[k] ? `${k}: ${i.patas[k]}` : "").filter(Boolean).join(" · ") : "";
+    $app.innerHTML = `
+      <div class="tarjeta">
+        <div class="entre"><h2 style="margin:0">${esc(t.codigo)}</h2>${i.estado ? `<span class="chip ${/CONCLU/.test(i.estado) ? "Enviado" : ""}">${esc(i.estado)}</span>` : ""}</div>
+        ${i.avance !== undefined && i.avance !== null ? `<label>Avance global</label>${barraAvance(i.avance)}` : ""}
+        <table class="ficha">${fila("Tipo de estructura", i.tipo)}${fila("Tramo", i.tramo)}${fila("Abscisa", i.abscisa)}${fila("Extensión", i.extension)}
+          ${fila("Delta", i.delta)}${fila("Tipo de suelo", i.suelo)}${fila("Cimentación", i.cimentacion)}${fila("Por pata", patas)}
+          ${fila("Cuenta en el avance", i.cuenta)}${fila("Observaciones", i.observaciones)}</table>
+      </div>
+      <div class="tarjeta"><h2 style="margin-top:0">Avance por actividad</h2>
+        ${t.avance.length ? t.avance.map((a) => `
+          <div class="act">
+            <div class="entre"><span>${esc(a.actividad)}</span>${a.avance === "N/A" ? `<span class="chip">N/A</span>` : ""}</div>
+            ${a.avance === "N/A" ? "" : barraAvance(a.avance)}
+            ${a.patas ? `<div class="suave">${esc(a.patas)}</div>` : ""}
+            ${a.inicio || a.fin || a.real ? `<div class="suave" style="font-size:12px">${a.real ? `Real ${esc(a.real)} ${esc(a.unidad || "")}` : ""}${a.oferta ? ` / oferta ${esc(a.oferta)}` : ""}${a.inicio ? ` · ${fechaDMY(a.inicio)} → ${a.fin ? fechaDMY(a.fin) : "…"}` : ""}</div>` : ""}
+          </div>`).join("") : `<p class="suave">La Matriz aún no publicó el avance de esta torre.</p>`}
+        ${t.publicado ? `<p class="suave" style="font-size:12px;margin-bottom:0">Actualizado desde la Matriz: ${esc(fechaHora(t.publicado))}</p>` : ""}
+      </div>
+      <div class="tarjeta"><h2 style="margin-top:0">Documentos de la torre</h2>${docsHtml(t.documentos, "No hay documentos cargados para esta torre.")}</div>
+      ${t.generales.length ? `<div class="tarjeta"><h2 style="margin-top:0">Documentos generales</h2>${docsHtml(t.generales, "")}</div>` : ""}
+      <div style="height:20px"></div>`;
+  }
+  $app.querySelectorAll("[data-doc]").forEach((b) => (b.onclick = () => abrirDocumento(b)));
+}
+
+async function abrirDocumento(boton) {
+  const tx = boton.querySelector("small"), antes = tx.textContent;
+  tx.textContent = "Descargando…"; boton.disabled = true;
+  try {
+    const r = await api("documento", { id: boton.dataset.doc });
+    const bytes = Uint8Array.from(atob(r.datos), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: r.tipo || "application/octet-stream" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = r.nombre; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    aviso("Descargado: " + r.nombre);
+  } catch (e) { aviso(e.message, true); }
+  tx.textContent = antes; boton.disabled = false;
 }
 
 // ---------------------------------------------------------------- cabecera del parte
@@ -677,7 +792,8 @@ function pestañaProgramacion(c, p, editable) {
 (async function () {
   if ("serviceWorker" in navigator) {
     // Cuando se instala una versión nueva de la app, recarga una sola vez para usarla
-    let recargado = false;
+    // (en la primera visita no hay versión anterior: no se recarga para no borrar lo que se está escribiendo)
+    let recargado = !navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado) { recargado = true; location.reload(); } });
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
   }

@@ -84,3 +84,20 @@ label.chk input { width: 20px; height: 20px; }
 input[readonly] { background: #eef1f4; }
 .foto .pata-chip { position: absolute; left: 4px; top: 4px; font-size: 11px; background: var(--ambar); color: #1b1300; }
 #selPata { margin-bottom: 4px; }
+.avance { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.avance-barra { flex: 1; height: 10px; background: #e6ecf3; border-radius: 99px; overflow: hidden; }
+.avance-barra > div { height: 100%; border-radius: 99px; }
+.avance b { font-size: 13px; min-width: 46px; text-align: right; }
+table.ficha { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+table.ficha th { text-align: left; color: var(--suave); font-weight: 600; padding: 6px 8px 6px 0; width: 42%; vertical-align: top; }
+table.ficha td { padding: 6px 0; border-bottom: 1px solid #eef1f4; }
+.act { padding: 8px 0; border-bottom: 1px solid #eef1f4; }
+.act:last-of-type { border-bottom: 0; }
+.doc-grupo { font-size: 12px; font-weight: 700; color: var(--suave); margin: 12px 0 4px; text-transform: uppercase; }
+button.doc { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; background: #f6f8fb; border: 1px solid #e8ebf0;
+  border-radius: 10px; padding: 10px; margin-bottom: 6px; font: inherit; color: inherit; }
+button.doc:active { background: #e6ecf3; }
+.doc-ic { font-size: 22px; }
+.doc-tx { display: flex; flex-direction: column; min-width: 0; }
+.doc-tx b { font-size: 14px; overflow-wrap: anywhere; }
+.doc-tx small { color: var(--suave); font-size: 12px; }
