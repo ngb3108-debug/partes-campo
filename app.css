@@ -123,3 +123,4 @@ button.doc:active { background: #e6ecf3; }
 .resumen-lib .lib { font-size: 13px; padding: 6px 12px; margin: 0; width: auto; }
 .resumen-lib .lib.sel { outline: 2px solid var(--azul2); }
 #selPata .segmento button small { font-weight: 400; }
+.aviso-rep { background: #fde8e7; color: var(--error); border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 10px 0 0; }

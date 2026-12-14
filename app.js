@@ -409,14 +409,19 @@ async function vParte(id, pestaña) {
   if (pestaña === "programacion") pestañaProgramacion(c, p, editable);
   const env = document.getElementById("enviar");
   if (env) env.onclick = async () => {
-    if (!p.registros.length) return aviso("Agrega al menos una actividad.", true);
+    const soloProg = !p.registros.length;
+    if (soloProg && !p.programacion.length) return aviso("Registra al menos un avance o la programación de mañana.", true);
     const sinFoto = p.registros.find((r) => (r.patas_hoy || []).some((k) => !r.fotos.some((f) => f.pata === k)));
     if (sinFoto) return aviso(`${sinFoto.torre} · ${nombreAct(sinFoto)}: falta la foto de alguna pata trabajada.`, true);
     if (!p.hubo_incidencias) return aviso("Indica en «Clima e incidencias» si hubo incidencias o paralizaciones.", true);
     if (p.hubo_incidencias === "Sí" && (!p.inc_inicio || !p.inc_fin || !p.fotos_incidencia.length))
       return aviso("Completa la incidencia: hora de inicio, hora de fin y al menos una foto.", true);
-    if (!p.personal.length && !confirm("No registraste personal. ¿Enviar de todas formas?")) return;
-    if (!p.programacion.length && !confirm("No registraste la programación de mañana. ¿Enviar de todas formas?")) return;
+    if (soloProg) {
+      if (!confirm("No hay avance reportado en este parte.\n¿Seguro que quieres enviar SOLO la programación de mañana?")) return;
+    } else {
+      if (!p.personal.length && !confirm("No registraste personal. ¿Enviar de todas formas?")) return;
+      if (!p.programacion.length && !confirm("No registraste la programación de mañana. ¿Enviar de todas formas?")) return;
+    }
     if (!confirm("¿Enviar el parte? Ya no podrás modificarlo.")) return;
     env.disabled = true; env.textContent = "Enviando…";
     try { await api("enviar", { id }); aviso("Parte enviado ✔"); history.back(); }
@@ -533,6 +538,7 @@ async function vElegirProgramada(p) {
           ${it.metrado != null && it.meta != null ? ` · ≈ ${esc(it.metrado)} ${esc(it.unidad || "")}` : ""}</div>
         <div class="suave" style="font-size:12px">Programó: ${esc(it.programo)}${it.frente ? ` · ${esc(it.frente)}` : ""}${it.registrado_por.length ? ` · Registró: ${esc(it.registrado_por.join(", "))}` : ""}</div>
         ${it.requerimientos ? `<div class="suave" style="font-size:12px">Requerimientos: ${esc(it.requerimientos)}</div>` : ""}
+        ${it.motivo ? `<div class="suave" style="font-size:12px;color:var(--rojo)">Reproceso: ${esc(it.motivo)}</div>` : ""}
       </div>`).join("") : `<div class="vacio">No hay actividades programadas para el ${esc(fechaDMY(p.fecha))}.</div>`}
     <button class="btn sec" id="noProg" style="margin-bottom:30px">+ Actividad no programada</button>`;
   $app.querySelectorAll("[data-i]").forEach((el) => (el.onclick = () => {
@@ -882,6 +888,10 @@ function pestañaProgramacion(c, p, editable) {
         <div><label>Avance esperado (% promedio de la torre)</label><input data-c="meta" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(it.meta ?? 100)}"></div>
         ${a.modo === "patas" ? `<div><label>Metrado ${a.unidad ? `(${esc(a.unidad)})` : ""}</label><input data-c="metrado" type="number" readonly value="${esc(it.metrado ?? "")}"></div>` : ""}
       </div>` : a ? `<label>Metrado a ejecutar ${a.unidad ? `(${esc(a.unidad)})` : ""}</label><input data-c="metrado" type="number" inputmode="decimal" step="any" min="0" value="${esc(it.metrado ?? "")}">` : ""}
+      <div class="reproceso" data-rep="${i}" ${conMeta && num(it.actual) >= 100 ? "" : "hidden"}>
+        <p class="aviso-rep">⚠ Esta actividad ya está al 100% en esta torre. Si se vuelve a hacer (por ejemplo, se movió la torre), escribe el motivo: quedará registrado como reproceso.</p>
+        <label>Motivo del reproceso (obligatorio)</label><textarea data-c="motivo" rows="2" placeholder="Ej.: el cliente pidió reubicar la torre">${esc(it.motivo || "")}</textarea>
+      </div>
       <label>Requerimientos a la empresa</label><textarea data-c="requerimientos" rows="2" placeholder="Materiales, equipos, personal, transporte, permisos…">${esc(it.requerimientos || "")}</textarea>
     </div>`;
   };
@@ -922,6 +932,8 @@ function pestañaProgramacion(c, p, editable) {
     }
     if (meta != null && meta < it.actual) txt += " ⚠ la meta es menor que el avance actual";
     el2.textContent = txt;
+    const rep = c.querySelector(`[data-rep="${i}"]`);
+    if (rep) rep.hidden = !(it.actual >= 100);
   };
   const pintar = () => {
     c.innerHTML = `
@@ -959,6 +971,9 @@ function pestañaProgramacion(c, p, editable) {
       if (vacios.length) return aviso("Cada actividad programada necesita torre y actividad.", true);
       const sinFase = items.filter((it) => (acts.find((a) => a.codigo === it.actividad) || {}).fases && !it.fase);
       if (sinFase.length) return aviso("Elige la fase del pintado.", true);
+      const sinMotivo = items.find((it) => num(it.actual) >= 100 && (acts.find((a) => a.codigo === it.actividad) || {}).modo !== "metrado" && !(it.motivo || "").trim());
+      if (sinMotivo) return aviso(`${sinMotivo.torre}: la actividad ya está al 100%. Escribe el motivo del reproceso.`, true);
+      for (const it of items) if (!(num(it.actual) >= 100)) it.motivo = "";
       const b = e.target; b.disabled = true; b.textContent = "Guardando…";
       try {
         const r = await api("guardarProgramacion", { parte_id: p.id, fecha_programada: document.getElementById("fprog").value, items });
