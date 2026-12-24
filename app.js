@@ -264,14 +264,13 @@ async function vInicio() {
   conectarSecciones();
 }
 
-// Pestañas de la pantalla principal: Partes | Torres
-const seccionesInicio = (activa) => `<div class="segmento" style="margin-bottom:6px">
-  <button type="button" data-sec="partes" class="${activa === "partes" ? "activo" : ""}">📋 Mis partes</button>
-  <button type="button" data-sec="torres" class="${activa === "torres" ? "activo" : ""}">${ICONO_TORRE} Torres</button>
-  <button type="button" data-sec="liberaciones" class="${activa === "liberaciones" ? "activo" : ""}">📑 Liberaciones</button></div>`;
+// Pestañas de la pantalla principal
+const SECCIONES = [["partes", "📋", "Mis partes"], ["torres", ICONO_TORRE, "Torres"], ["liberaciones", "📑", "Liberaciones"], ["gestion", "📚", "Gestión"]];
+const seccionesInicio = (activa) => `<div class="segmento secciones">${SECCIONES.map(([id, ic, tx]) =>
+  `<button type="button" data-sec="${id}" class="${activa === id ? "activo" : ""}"><span>${ic}</span>${tx}</button>`).join("")}</div>`;
 function conectarSecciones() {
   $app.querySelectorAll("[data-sec]").forEach((b) => (b.onclick = () => {
-    const v = { torres: vTorres, liberaciones: vLiberaciones }[b.dataset.sec] || vInicio;
+    const v = { torres: vTorres, liberaciones: vLiberaciones, gestion: vGestion }[b.dataset.sec] || vInicio;
     S.pila[S.pila.length - 1] = { vista: v, args: [] };
     pintar();
   }));
@@ -317,21 +316,26 @@ async function vTorres() {
   pintarLista();
 }
 
+const ICONO_DOC = { PDF: "📕", Imagen: "🖼", Planilla: "📊", DWG: "📐" };
+const docHtml = (d) => `
+  <button class="doc" data-doc="${esc(d.id)}" type="button">
+    <span class="doc-ic">${ICONO_DOC[d.tipo] || "📄"}</span>
+    <span class="doc-tx"><b>${esc(d.nombre)}</b><small>${esc(d.tipo)}${d.kb ? ` · ${d.kb >= 1024 ? (d.kb / 1024).toFixed(1) + " MB" : d.kb + " KB"}` : ""} · ${esc(fechaHora(d.actualizado))}</small></span>
+  </button>`;
+// Lista de documentos agrupada por carpeta
+function docsHtml(docs, vacio, raiz = "(raíz)") {
+  if (!docs.length) return `<p class="suave">${vacio}</p>`;
+  const grupos = {};
+  docs.forEach((d) => (grupos[d.carpeta || ""] = grupos[d.carpeta || ""] || []).push(d));
+  return Object.keys(grupos).sort().map((g) => (g || raiz ? `<div class="doc-grupo">${esc(g || raiz)}</div>` : "") + grupos[g].map(docHtml).join("")).join("");
+}
+const conectarDocs = () => $app.querySelectorAll("[data-doc]").forEach((b) => (b.onclick = () => abrirDocumento(b)));
+
 async function vTorre(codigo, soloGenerales) {
   barra(soloGenerales ? "Documentos generales" : `Torre ${codigo}`, S.proyecto.nombre);
   $app.innerHTML = `<p class="vacio">Cargando…</p>`;
   let t;
   try { t = await api("torre", { codigo }); } catch (e) { $app.innerHTML = `<div class="vacio">${esc(e.message)}</div>`; return; }
-  const docsHtml = (docs, vacio) => {
-    if (!docs.length) return `<p class="suave">${vacio}</p>`;
-    const grupos = {};
-    docs.forEach((d) => (grupos[d.carpeta || "(raíz)"] = grupos[d.carpeta || "(raíz)"] || []).push(d));
-    return Object.keys(grupos).sort().map((g) => `<div class="doc-grupo">${esc(g)}</div>` + grupos[g].map((d) => `
-      <button class="doc" data-doc="${esc(d.id)}" type="button">
-        <span class="doc-ic">${d.tipo === "PDF" ? "📕" : d.tipo === "Imagen" ? "🖼" : d.tipo === "Planilla" ? "📊" : d.tipo === "DWG" ? "📐" : "📄"}</span>
-        <span class="doc-tx"><b>${esc(d.nombre)}</b><small>${esc(d.tipo)} · ${d.kb >= 1024 ? (d.kb / 1024).toFixed(1) + " MB" : d.kb + " KB"} · ${esc(fechaHora(d.actualizado))}</small></span>
-      </button>`).join("")).join("");
-  };
   if (soloGenerales) {
     $app.innerHTML = `<div class="tarjeta">${docsHtml(t.generales, "No hay documentos generales.")}</div>`;
   } else {
@@ -361,7 +365,55 @@ async function vTorre(codigo, soloGenerales) {
       ${t.generales.length ? `<div class="tarjeta"><h2 style="margin-top:0">Documentos generales</h2>${docsHtml(t.generales, "")}</div>` : ""}
       <div style="height:20px"></div>`;
   }
-  $app.querySelectorAll("[data-doc]").forEach((b) => (b.onclick = () => abrirDocumento(b)));
+  conectarDocs();
+}
+
+// ---------------------------------------------------------------- documentos de gestión
+const ICONO_CAT = { "Procedimientos": "📘", "Instructivos": "📝", "Formatos de seguridad": "🦺", "Otros": "📁" };
+const plano = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+
+async function vGestion() {
+  const estaVista = S.pila[S.pila.length - 1];
+  barra(S.proyecto.nombre, "Documentos de gestión", false);
+  $app.innerHTML = `${seccionesInicio("gestion")}<p class="vacio">Cargando…</p>`;
+  conectarSecciones();
+  let r, falla = "";
+  try { r = S.gestionCache = await api("gestion"); } catch (e) { falla = e.message; r = S.gestionCache; }
+  if (S.pila[S.pila.length - 1] !== estaVista) return;  // ya cambió de pantalla mientras cargaba
+  if (falla) aviso(falla, true);
+  if (!r) { $app.innerHTML = `${seccionesInicio("gestion")}<div class="vacio">No se pudieron cargar los documentos.</div>`; return conectarSecciones(); }
+  $app.innerHTML = `${seccionesInicio("gestion")}
+    <input id="buscarDoc" type="search" placeholder="Buscar en todos los documentos" value="${esc(S.filtroDocs || "")}">
+    <div id="listaDocs" style="margin-top:12px"></div>`;
+  conectarSecciones();
+  const campo = document.getElementById("buscarDoc"), caja = document.getElementById("listaDocs");
+  const pintarD = () => {
+    S.filtroDocs = campo.value;
+    const q = plano(campo.value.trim());
+    if (q) {
+      const hay = r.documentos.filter((d) => plano([d.nombre, d.carpeta, d.categoria].join(" ")).includes(q));
+      caja.innerHTML = hay.length ? r.categorias.map((c) => [c, hay.filter((d) => d.categoria === c)]).filter(([, l]) => l.length)
+        .map(([c, l]) => `<div class="tarjeta"><div class="doc-grupo" style="margin-top:0">${esc(c)}</div>${l.map(docHtml).join("")}</div>`).join("")
+        : `<div class="vacio">No hay documentos que coincidan.</div>`;
+      return conectarDocs();
+    }
+    caja.innerHTML = r.categorias.map((c) => {
+      const n = r.documentos.filter((d) => d.categoria === c).length;
+      return `<button type="button" class="tarjeta categoria" data-cat="${esc(c)}"><span class="cat-ic">${ICONO_CAT[c] || "📄"}</span>
+        <span class="cat-tx"><b>${esc(c)}</b><small>${n ? `${n} documento${n === 1 ? "" : "s"}` : "Sin documentos"}</small></span><span class="cat-ir">›</span></button>`;
+    }).join("");
+    caja.querySelectorAll("[data-cat]").forEach((b) => (b.onclick = () => irA(vCategoria, [b.dataset.cat])));
+  };
+  campo.oninput = pintarD;
+  pintarD();
+}
+
+function vCategoria(categoria) {
+  barra(categoria, "Documentos de gestión");
+  const docs = S.gestionCache.documentos.filter((d) => d.categoria === categoria);
+  $app.innerHTML = docs.length ? `<div class="tarjeta">${docsHtml(docs, "", "")}</div>`
+    : `<div class="vacio">Todavía no hay documentos en ${esc(categoria)}.</div>`;
+  conectarDocs();
 }
 
 // ---------------------------------------------------------------- liberaciones prediales
