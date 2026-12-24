@@ -50,7 +50,52 @@ function barra(titulo, sub = "", atras = true) {
   document.getElementById("subtitulo").textContent = sub;
   document.getElementById("btnAtras").hidden = !atras || S.pila.length < 2;
   document.getElementById("btnMenu").hidden = !S.yo;
+  document.getElementById("btnConfig").hidden = atras || !S.yo?.admin;
 }
+
+// ---------------------------------------------------------------- logo y títulos (se cambian en ⚙ Configuración)
+const APA_BASE = { proyecto: "", titulo: "Registro diario de campo", subtitulo: "Líneas de transmisión", logo_barra: true, logo_id: "", logo: "" };
+const ICONO_TORRE = `<svg class="ic-torre" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 22 11 2h2l4 20M4 7h16M5.5 12h13M8.2 16l7.6 5M15.8 16l-7.6 5M9.2 12l5.6 4M14.8 12l-5.6 4M4 7v2M20 7v2M5.5 12v2M18.5 12v2"/></svg>`;
+const urlDe = (codigo) => Object.entries(window.PROYECTOS || {}).find(([k]) => k.toUpperCase() === String(codigo || "").trim().toUpperCase())?.[1];
+const logoDe = (a) => a.logo || "logo.png";
+let APA = APA_BASE;
+
+function leerApariencia(url) {
+  try { return { ...APA_BASE, ...JSON.parse(localStorage.getItem("apariencia:" + url) || "{}") }; } catch { return APA_BASE; }
+}
+function usarApariencia(a, url) {
+  APA = a;
+  try { localStorage.setItem("apariencia:" + url, JSON.stringify(a)); } catch { /* sin espacio: se vuelve a pedir la próxima vez */ }
+  mostrarApariencia();
+}
+// Pinta el logo y los títulos en la barra y, si está abierta, en la pantalla de ingreso (sin tocar lo que se está escribiendo)
+function mostrarApariencia() {
+  const barraLogo = document.getElementById("logoBarra");
+  barraLogo.hidden = !APA.logo_barra || !S.yo;
+  if (barraLogo.getAttribute("src") !== logoDe(APA)) barraLogo.src = logoDe(APA);
+  document.title = APA.proyecto || "Partes de Campo";
+  const caja = document.getElementById("portada");
+  if (!caja) return;
+  document.getElementById("titulo").textContent = APA.proyecto || "Partes de Campo";
+  caja.querySelector("img").src = logoDe(APA);
+  caja.querySelector("h2").textContent = APA.titulo;
+  caja.querySelector("p").textContent = APA.subtitulo;
+}
+// Muestra al instante lo guardado en el celular y luego pregunta al servidor si algo cambió
+async function cargarApariencia(url) {
+  cargarApariencia.url = url;
+  APA = url ? leerApariencia(url) : APA_BASE;
+  mostrarApariencia();
+  if (!url) return;
+  try {
+    const guardada = APA;
+    const r = await (await fetch(`${url}?accion=apariencia&v=${encodeURIComponent(guardada.logo ? guardada.logo_id : "")}`)).json();
+    if (!r.apariencia || cargarApariencia.url !== url) return;
+    usarApariencia(unirApariencia(r.apariencia, guardada), url);
+  } catch { /* sin señal: queda lo guardado */ }
+}
+const unirApariencia = (nueva, previa) =>
+  ({ ...APA_BASE, ...nueva, logo: nueva.logo || (nueva.logo_id && nueva.logo_id === previa.logo_id ? previa.logo : "") });
 
 // Navegación con soporte del botón "atrás" de Android
 function irA(vista, args = [], reemplazar = false) {
@@ -69,6 +114,7 @@ function pintar() {
 }
 window.addEventListener("popstate", () => { if (S.pila.length > 1) { S.pila.pop(); pintar(); } else history.pushState({}, ""); });
 document.getElementById("btnAtras").onclick = () => history.back();
+document.getElementById("btnConfig").onclick = () => irA(vConfig);
 document.getElementById("btnMenu").onclick = async () => {
   if (!confirm("¿Cerrar sesión?")) return;
   await api("logout").catch(() => {});
@@ -78,22 +124,26 @@ document.getElementById("btnMenu").onclick = async () => {
 
 // ---------------------------------------------------------------- login
 function vLogin() {
-  barra("Partes de Campo", "", false);
+  barra(APA.proyecto || "Partes de Campo", "", false);
   const guard = JSON.parse(localStorage.getItem("acceso") || "{}");
   $app.innerHTML = `
-    <div class="logo"><div class="torre">🗼</div><h2 style="margin:6px 0 0">Registro diario de campo</h2>
-      <p class="suave">Líneas de transmisión</p></div>
+    <div class="logo" id="portada"><img alt="Logo de la empresa"><h2></h2><p class="suave"></p></div>
     <form class="tarjeta" id="f">
       <label>Código de proyecto</label><input name="proyecto" required autocapitalize="characters" value="${esc(guard.proyecto)}">
       <label>Usuario</label><input name="usuario" required autocapitalize="none" autocomplete="username" value="${esc(guard.usuario)}">
       <label>PIN</label><input name="pin" required type="password" inputmode="numeric" autocomplete="current-password">
       <button class="btn" type="submit">Ingresar</button>
     </form>`;
+  // El proyecto guardado, o el único que haya, decide qué logo y títulos se muestran
+  const unicos = Object.keys(window.PROYECTOS || {});
+  const elegir = (cod) => { const u = urlDe(cod) || (unicos.length === 1 ? urlDe(unicos[0]) : ""); if (u !== cargarApariencia.url) cargarApariencia(u); else mostrarApariencia(); };
+  elegir(guard.proyecto);
+  document.querySelector("#f [name=proyecto]").onchange = (e) => elegir(e.target.value);
   document.getElementById("f").onsubmit = async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target));
     d.proyecto = d.proyecto.trim().toUpperCase();
-    const url = Object.entries(window.PROYECTOS || {}).find(([k]) => k.toUpperCase() === d.proyecto)?.[1];
+    const url = urlDe(d.proyecto);
     if (!url) return aviso("Código de proyecto no registrado en la app.", true);
     const btn = e.target.querySelector("button"); btn.disabled = true; btn.textContent = "Ingresando…";
     try {
@@ -104,6 +154,7 @@ function vLogin() {
       S.yo = r.usuario; S.proyecto = r.proyecto;
       await cargarCatalogos();
       irA(vInicio, [], true);
+      cargarApariencia(url);
     } catch (err) { aviso(err.message, true); btn.disabled = false; btn.textContent = "Ingresar"; }
   };
 }
@@ -111,6 +162,84 @@ function vLogin() {
 async function cargarCatalogos() {
   S.cat = await api("catalogos");
   S.cat.listas = S.cat.listas || {};
+}
+
+// ---------------------------------------------------------------- configuración (solo administradores)
+// Reduce la imagen elegida y la pasa a PNG, para conservar el fondo transparente
+async function prepararLogo(archivo) {
+  const url = URL.createObjectURL(archivo);
+  try {
+    const im = new Image();
+    await new Promise((ok, mal) => { im.onload = ok; im.onerror = () => mal(new Error("No se pudo leer la imagen. Usa PNG o JPG.")); im.src = url; });
+    const w = im.naturalWidth || 600, h = im.naturalHeight || 300, k = Math.min(1, 640 / w, 400 / h);
+    const cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+    cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
+    return cv.toDataURL("image/png");
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function vConfig() {
+  barra("Configuración", "Logo y títulos de la app");
+  document.getElementById("btnConfig").hidden = true;
+  const a = { ...APA };
+  let logoNuevo = "", quitar = false;
+  $app.innerHTML = `
+    <form id="fc">
+      <h2>Vista previa</h2>
+      <div class="previa">
+        <div class="previa-barra"><img id="pvBarra" alt=""><b id="pvProyecto"></b></div>
+        <div class="logo"><img id="pvLogo" alt="Vista previa del logo"><h2 id="pvTitulo"></h2><p class="suave" id="pvSub"></p></div>
+      </div>
+      <div class="tarjeta">
+        <label>Logo de la empresa</label>
+        <input type="file" id="archivoLogo" accept="image/*" hidden>
+        <div class="fila">
+          <button type="button" class="btn sec" id="elegirLogo" style="margin-top:0">Cambiar logo</button>
+          <button type="button" class="btn sec" id="quitarLogo" style="margin-top:0">Usar el original</button>
+        </div>
+        <p class="suave" style="margin:8px 0 0">Mejor un PNG con fondo transparente.</p>
+        <label class="chk" style="margin-top:12px"><input type="checkbox" name="logo_barra" ${a.logo_barra ? "checked" : ""}> Mostrar el logo también en la barra superior</label>
+      </div>
+      <div class="tarjeta">
+        <label>Nombre del proyecto (barra superior)</label><input name="proyecto" required maxlength="120" value="${esc(a.proyecto || S.proyecto.nombre)}">
+        <label>Título de la pantalla de ingreso</label><input name="titulo" maxlength="80" value="${esc(a.titulo)}">
+        <label>Subtítulo</label><input name="subtitulo" maxlength="80" value="${esc(a.subtitulo)}">
+      </div>
+      <button class="btn" type="submit">Guardar para todos</button>
+      <p class="suave" style="text-align:center">Los demás celulares lo verán al abrir la app.</p>
+    </form>`;
+  const f = document.getElementById("fc"), $ = (id) => document.getElementById(id);
+  const previa = () => {
+    const src = logoNuevo || (quitar ? "logo.png" : logoDe(a));
+    $("pvLogo").src = src; $("pvBarra").src = src;
+    $("pvBarra").hidden = !f.logo_barra.checked;
+    $("pvProyecto").textContent = f.proyecto.value;
+    $("pvTitulo").textContent = f.titulo.value || APA_BASE.titulo;
+    $("pvSub").textContent = f.subtitulo.value || APA_BASE.subtitulo;
+    $("quitarLogo").disabled = !logoNuevo && (quitar || !a.logo);
+  };
+  f.oninput = previa;
+  previa();
+  $("elegirLogo").onclick = () => $("archivoLogo").click();
+  $("quitarLogo").onclick = () => { logoNuevo = ""; quitar = true; previa(); };
+  $("archivoLogo").onchange = async (e) => {
+    const archivo = e.target.files[0]; e.target.value = "";
+    if (!archivo) return;
+    try { logoNuevo = await prepararLogo(archivo); quitar = false; previa(); } catch (err) { aviso(err.message, true); }
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector("[type=submit]"); btn.disabled = true; btn.textContent = "Guardando…";
+    try {
+      const r = await api("guardarApariencia", { proyecto: f.proyecto.value, titulo: f.titulo.value, subtitulo: f.subtitulo.value,
+        logo_barra: f.logo_barra.checked, logo: logoNuevo, quitar_logo: quitar, version: a.logo ? a.logo_id : "" });
+      usarApariencia(unirApariencia(r.apariencia, a), S.url);
+      S.proyecto.nombre = r.apariencia.proyecto;
+      aviso("Cambios guardados");
+      history.back();
+    } catch (err) { aviso(err.message, true); btn.disabled = false; btn.textContent = "Guardar para todos"; }
+  };
 }
 
 // ---------------------------------------------------------------- inicio
@@ -138,7 +267,7 @@ async function vInicio() {
 // Pestañas de la pantalla principal: Partes | Torres
 const seccionesInicio = (activa) => `<div class="segmento" style="margin-bottom:6px">
   <button type="button" data-sec="partes" class="${activa === "partes" ? "activo" : ""}">📋 Mis partes</button>
-  <button type="button" data-sec="torres" class="${activa === "torres" ? "activo" : ""}">🗼 Torres</button>
+  <button type="button" data-sec="torres" class="${activa === "torres" ? "activo" : ""}">${ICONO_TORRE} Torres</button>
   <button type="button" data-sec="liberaciones" class="${activa === "liberaciones" ? "activo" : ""}">📑 Liberaciones</button></div>`;
 function conectarSecciones() {
   $app.querySelectorAll("[data-sec]").forEach((b) => (b.onclick = () => {
@@ -1002,5 +1131,6 @@ function pestañaProgramacion(c, p, editable) {
     S.yo = r.usuario; S.proyecto = r.proyecto;
     await cargarCatalogos();
     irA(vInicio, [], true);
+    cargarApariencia(S.url);
   } catch { irA(vLogin, [], true); }
 })();

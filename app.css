@@ -69,7 +69,9 @@ button.mini { width: auto; display: inline-block; padding: 8px 12px; font-size: 
 #aviso.ver { opacity: 1; transform: translateX(-50%) translateY(0); }
 #aviso.error { background: var(--error); }
 .logo { text-align: center; margin: 30px 0 10px; }
-.logo .torre { font-size: 54px; }
+.logo img { display: block; max-width: min(260px, 70%); max-height: 130px; margin: 0 auto 10px; }
+.logo h2 { margin: 6px 0 0; }
+.logo p { margin: 4px 0 14px; }
 .vacio { text-align: center; color: var(--suave); padding: 30px 10px; }
 .gps { font-size: 13px; color: var(--suave); margin-top: 8px; }
 .patas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -124,3 +126,13 @@ button.doc:active { background: #e6ecf3; }
 .resumen-lib .lib.sel { outline: 2px solid var(--azul2); }
 #selPata .segmento button small { font-weight: 400; }
 .aviso-rep { background: #fde8e7; color: var(--error); border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 10px 0 0; }
+/* versión 6.2: logo y configuración */
+[hidden] { display: none !important; }
+#logoBarra, .previa-barra img { height: 32px; max-width: 84px; object-fit: contain; background: #fff; border-radius: 6px; padding: 3px 6px; }
+.ic-torre { width: 16px; height: 16px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.previa { border: 1px solid var(--borde); border-radius: var(--radio); overflow: hidden; margin-bottom: 12px; background: var(--fondo); }
+.previa .logo { margin: 18px 0 6px; }
+.previa-barra { display: flex; align-items: center; gap: 8px; background: var(--azul); color: #fff; padding: 9px 12px; min-height: 50px; }
+.previa-barra b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#barra h1 { font-size: 16px; line-height: 1.2; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#barra small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
