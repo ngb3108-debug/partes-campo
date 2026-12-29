@@ -265,12 +265,12 @@ async function vInicio() {
 }
 
 // Pestañas de la pantalla principal
-const SECCIONES = [["partes", "📋", "Mis partes"], ["torres", ICONO_TORRE, "Torres"], ["liberaciones", "📑", "Liberaciones"], ["gestion", "📚", "Gestión"]];
+const SECCIONES = [["partes", "📋", "Mis partes"], ["torres", ICONO_TORRE, "Torres"], ["liberaciones", "📑", "Liberaciones"], ["gestion", "📚", "Gestión"], ["dashboard", "📊", "Dashboard"]];
 const seccionesInicio = (activa) => `<div class="segmento secciones">${SECCIONES.map(([id, ic, tx]) =>
   `<button type="button" data-sec="${id}" class="${activa === id ? "activo" : ""}"><span>${ic}</span>${tx}</button>`).join("")}</div>`;
 function conectarSecciones() {
   $app.querySelectorAll("[data-sec]").forEach((b) => (b.onclick = () => {
-    const v = { torres: vTorres, liberaciones: vLiberaciones, gestion: vGestion }[b.dataset.sec] || vInicio;
+    const v = { torres: vTorres, liberaciones: vLiberaciones, gestion: vGestion, dashboard: vDashboard }[b.dataset.sec] || vInicio;
     S.pila[S.pila.length - 1] = { vista: v, args: [] };
     pintar();
   }));
@@ -366,6 +366,108 @@ async function vTorre(codigo, soloGenerales) {
       <div style="height:20px"></div>`;
   }
   conectarDocs();
+}
+
+// ---------------------------------------------------------------- dashboard (lo publica la Matriz)
+const nro = (v, d = 2) => v === null || v === undefined ? "–" : Number(v).toLocaleString("es-PE", { maximumFractionDigits: d });
+const porc = (v) => v === null || v === undefined ? "–" : `${nro(v * 100, Math.abs(v) < 0.1 ? 2 : 1)}%`;
+const puntos = (v) => `${v > 0 ? "+" : ""}${nro(v * 100, 1)} pts`;
+
+async function vDashboard() {
+  const estaVista = S.pila[S.pila.length - 1];
+  barra(S.proyecto.nombre, "Dashboard", false);
+  $app.innerHTML = `${seccionesInicio("dashboard")}<p class="vacio">Cargando…</p>`;
+  conectarSecciones();
+  let d, falla = "";
+  try { d = S.dashCache = await api("dashboard"); } catch (e) { falla = e.message; d = S.dashCache; }
+  if (S.pila[S.pila.length - 1] !== estaVista) return;
+  if (falla) aviso(falla, true);
+  if (!d || !d.actividades.length) {
+    $app.innerHTML = `${seccionesInicio("dashboard")}<div class="vacio">${d ? "La Matriz aún no publicó el dashboard.<br>En el Excel, hoja INICIO, pulsa PUBLICAR EN APP." : "No se pudo cargar el dashboard."}</div>`;
+    return conectarSecciones();
+  }
+  const K = d.kpi, hayPlan = K.plan?.valor !== null && K.plan?.valor !== undefined, desv = K.desv?.valor;
+  const cuadro = (k, valor) => K[k] ? `<div class="kpi"><small>${esc(K[k].titulo.toLowerCase())}</small><b>${valor}</b><small>${esc(k === "torres" ? "" : K[k].nota)}</small></div>` : "";
+  const acts = d.actividades.filter((a) => a.torres), sinDatos = d.actividades.filter((a) => !a.torres);
+  $app.innerHTML = `${seccionesInicio("dashboard")}
+    <p class="suave" style="margin:2px 2px 10px">${esc(d.corte)} · Publicado ${esc(fechaHora(d.publicado))}</p>
+    <div class="tarjeta">
+      <div class="suave">Avance global</div>
+      <div class="heroe">${porc(K.global?.valor)}</div>
+      ${hayPlan ? `<div class="suave">Planificado ${porc(K.plan.valor)}${desv === null ? "" : ` · <b class="${desv < 0 ? "mal" : "bien"}">${desv < 0 ? "▼ Atrasado" : "▲ Al día"} ${puntos(desv)}</b>`}</div>`
+        : `<div class="suave">Sin plan: faltan las fechas de CONFIG en la Matriz.</div>`}
+    </div>
+    <div class="kpis">${cuadro("torres", nro(K.torres?.valor, 0))}${cuadro("iniciadas", nro(K.iniciadas?.valor, 0))}
+      ${cuadro("cimentacion", nro(K.cimentacion?.valor, 0))}${cuadro("concluidas", nro(K.concluidas?.valor, 0))}
+      ${cuadro("plazo", K.plazo?.valor === null ? esc(K.plazo.texto) : porc(K.plazo?.valor))}</div>
+    <div class="tarjeta"><h2 style="margin-top:0">Curva S: avance acumulado</h2><div id="curva"></div></div>
+    <div class="tarjeta"><h2 style="margin-top:0">Avance por actividad</h2>
+      ${hayPlan ? `<p class="suave leyenda"><i class="muestra"></i> Avance <i class="muestra-plan"></i> Planificado</p>` : ""}
+      ${acts.map((a) => `<details class="act dash">
+        <summary><div class="entre"><span>${esc(a.nombre)}</span><b>${porc(a.avance)}</b></div>
+          <div class="medidor"><div style="width:${Math.min(100, (a.avance || 0) * 100)}%"></div>${a.plan === null ? "" : `<i style="left:${Math.min(100, a.plan * 100)}%"></i>`}</div>
+          <div class="suave">${nro(a.listas, 0)} listas · ${nro(a.proceso, 0)} en proceso · ${nro(a.sin, 0)} sin iniciar</div></summary>
+        <table class="ficha">
+          ${a.plan === null ? "" : `<tr><th>Planificado</th><td>${porc(a.plan)}${a.desv === null ? "" : ` (${puntos(a.desv)})`}</td></tr>`}
+          <tr><th>Torres que aplican</th><td>${nro(a.torres, 0)}</td></tr>
+          <tr><th>Metrado oferta</th><td>${nro(a.oferta)} ${esc(a.unidad)}</td></tr>
+          <tr><th>Metrado real</th><td>${a.real === null ? "–" : `${nro(a.real)} ${esc(a.unidad)}`}</td></tr>
+          <tr><th>Ejecutado</th><td>${nro(a.ejecutado)} ${esc(a.unidad)}</td></tr>
+          <tr><th>Saldo</th><td>${nro(a.saldo)} ${esc(a.unidad)}</td></tr>
+          <tr><th>Peso</th><td>${porc(a.peso)}</td></tr>
+          <tr><th>Último registro</th><td>${a.ultimo ? fechaDMY(a.ultimo) : "–"}</td></tr>
+        </table></details>`).join("")}
+      ${sinDatos.length ? `<p class="suave" style="margin-bottom:0">Sin torres o metrado de oferta: ${sinDatos.map((a) => esc(a.nombre)).join(", ")}.</p>` : ""}
+    </div>
+    ${d.cimentacion.length ? `<div class="tarjeta"><h2 style="margin-top:0">Tipo de cimentación</h2><table class="datos"><tr><th>Tipo</th><th>Torres</th><th>Patas</th></tr>
+      ${d.cimentacion.map((x) => `<tr><td>${esc(x.tipo)}</td><td>${nro(x.torres, 0)}</td><td>${nro(x.patas, 0)}</td></tr>`).join("")}</table></div>` : ""}
+    ${d.pintado.length ? `<div class="tarjeta"><h2 style="margin-top:0">Pintado de parrilla por capa</h2><table class="datos"><tr><th>Capa</th><th>Avance</th><th>Patas listas</th></tr>
+      ${d.pintado.map((x) => `<tr><td>${esc(x.capa)}</td><td>${porc(x.avance)}</td><td>${esc(x.listas)}</td></tr>`).join("")}</table></div>` : ""}
+    ${d.cambios.length ? `<div class="tarjeta"><h2 style="margin-top:0">Últimos cambios en torres</h2>${d.cambios.map((x) => `<div class="act">
+      <div class="entre"><span><b>Torre ${esc(x.torre)}</b> · ${esc(x.campo)}</span><span class="suave">${fechaDMY(x.fecha)}</span></div>
+      <div class="suave">${esc(x.antes || "–")} → ${esc(x.despues || "–")}</div></div>`).join("")}</div>` : ""}`;
+  conectarSecciones();
+  curvaS(document.getElementById("curva"), d.curva);
+}
+
+// Curva S en SVG: real (línea azul) y plan (línea gris punteada). Se toca o recorre para ver los valores de cada fecha.
+function curvaS(caja, datos) {
+  const t = datos.map((x) => Date.parse(x[0] + "T12:00:00")), reales = datos.filter((x) => x[1] !== null), hayPlan = datos.some((x) => x[2] !== null);
+  if (datos.length < 2 || !(reales.length || hayPlan)) { caja.innerHTML = `<p class="suave">Todavía no hay fechas suficientes para dibujar la curva.</p>`; return; }
+  const W = Math.max(260, caja.clientWidth), H = 220, m = { i: 46, d: 14, a: 12, b: 26 };
+  const tope = Math.max(...datos.flatMap((x) => [x[1] || 0, x[2] || 0]));
+  const max = [0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1].find((v) => v >= tope) || tope;
+  // sin plan, el eje llega solo hasta el último registro
+  const t0 = t[0], t1 = hayPlan ? t[t.length - 1] : Math.max(...datos.map((x, i) => x[1] === null ? 0 : t[i]));
+  const X = (v) => m.i + (W - m.i - m.d) * (v - t0) / Math.max(1, t1 - t0), Y = (v) => H - m.b - (H - m.a - m.b) * v / max;
+  const linea = (c) => datos.map((x, i) => x[c] === null || t[i] > t1 ? "" : `${X(t[i]).toFixed(1)},${Y(x[c]).toFixed(1)}`).filter(Boolean).join(" ");
+  const corta = (v) => new Date(v).toLocaleDateString("es-PE", { day: "2-digit", month: "short", year: "2-digit" });
+  const eje = (v) => `${nro(v * 100, 2)}%`;
+  const ultimo = reales[reales.length - 1];
+  caja.innerHTML = `
+    ${hayPlan ? `<p class="suave leyenda"><i class="linea-real"></i> Real <i class="linea-plan"></i> Planificado</p>` : ""}
+    <div class="grafico"><svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Curva S de avance acumulado">
+      ${[0, 0.25, 0.5, 0.75, 1].map((k) => `<line class="cuad" x1="${m.i}" x2="${W - m.d}" y1="${Y(max * k)}" y2="${Y(max * k)}"/><text x="${m.i - 6}" y="${Y(max * k) + 4}" text-anchor="end">${eje(max * k)}</text>`).join("")}
+      <text x="${m.i}" y="${H - 6}">${corta(t0)}</text><text x="${W - m.d}" y="${H - 6}" text-anchor="end">${corta(t1)}</text>
+      ${hayPlan ? `<polyline class="plan" points="${linea(2)}"/>` : ""}
+      <polyline class="real" points="${linea(1)}"/>
+      ${ultimo ? `<circle class="punto" r="4.5" cx="${X(Date.parse(ultimo[0] + "T12:00:00"))}" cy="${Y(ultimo[1])}"/>` : ""}
+      <line class="guia" y1="${m.a}" y2="${H - m.b}" visibility="hidden"/></svg><div class="globo" hidden></div></div>
+    <details><summary class="suave">Ver los datos en tabla</summary><div class="rueda"><table class="datos"><tr><th>Fecha</th><th>Real</th>${hayPlan ? "<th>Plan</th>" : ""}</tr>
+      ${datos.filter((x) => x[1] !== null || x[2] !== null).map((x) => `<tr><td>${fechaDMY(x[0])}</td><td>${porc(x[1])}</td>${hayPlan ? `<td>${porc(x[2])}</td>` : ""}</tr>`).join("")}</table></div></details>`;
+  const g = caja.querySelector(".grafico"), guia = g.querySelector(".guia"), globo = g.querySelector(".globo");
+  const mover = (e) => {
+    const x = (e.clientX - g.getBoundingClientRect().left) * W / g.clientWidth;
+    let k = 0;
+    t.forEach((v, i) => { if (v <= t1 && Math.abs(X(v) - x) < Math.abs(X(t[k]) - x)) k = i; });
+    const px = X(t[k]);
+    guia.setAttribute("x1", px); guia.setAttribute("x2", px); guia.setAttribute("visibility", "visible");
+    globo.hidden = false;
+    globo.innerHTML = `<b>${fechaDMY(datos[k][0])}</b>${datos[k][1] === null ? "" : `<br>Real ${porc(datos[k][1])}`}${datos[k][2] === null ? "" : `<br>Plan ${porc(datos[k][2])}`}`;
+    globo.style.left = `${Math.min(Math.max(0, px + (px > W / 2 ? -globo.offsetWidth - 8 : 8)), W - globo.offsetWidth)}px`;
+  };
+  g.onpointerdown = g.onpointermove = mover;
+  g.onpointerleave = () => { globo.hidden = true; guia.setAttribute("visibility", "hidden"); };
 }
 
 // ---------------------------------------------------------------- documentos de gestión
