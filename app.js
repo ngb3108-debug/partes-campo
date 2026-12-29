@@ -99,6 +99,7 @@ const unirApariencia = (nueva, previa) =>
 
 // Navegación con soporte del botón "atrás" de Android
 function irA(vista, args = [], reemplazar = false) {
+  if (S.cerrarVisor) S.cerrarVisor();
   if (reemplazar) S.pila = [];
   S.pila.push({ vista, args });
   history.pushState({ n: S.pila.length }, "");
@@ -112,7 +113,7 @@ function pintar() {
   window.scrollTo(0, 0);
   vista(...args);
 }
-window.addEventListener("popstate", () => { if (S.pila.length > 1) { S.pila.pop(); pintar(); } else history.pushState({}, ""); });
+window.addEventListener("popstate", () => { if (S.cerrarVisor) return S.cerrarVisor(); if (S.pila.length > 1) { S.pila.pop(); pintar(); } else history.pushState({}, ""); });
 document.getElementById("btnAtras").onclick = () => history.back();
 document.getElementById("btnConfig").onclick = () => irA(vConfig);
 document.getElementById("btnMenu").onclick = async () => {
@@ -304,7 +305,7 @@ async function vTorres() {
     document.getElementById("lista").innerHTML = lista.slice(0, 120).map((t) => `
       <div class="tarjeta click" data-t="${esc(t.codigo)}">
         <div class="entre"><strong>${esc(t.codigo)}</strong>${t.estado ? `<span class="chip ${/CONCLU/.test(t.estado) ? "Enviado" : ""}">${esc(t.estado)}</span>` : ""}</div>
-        <div class="suave">${esc([t.tipo, t.tramo].filter(Boolean).join(" · "))}${t.docs ? ` · 📄 ${t.docs}` : ""}${t.liberacion ? ` · <span class="lib ${claseLib(t.liberacion)}">${esc(t.liberacion)}</span>` : ""}</div>
+        <div class="suave">${esc([t.tipo, t.tramo].filter(Boolean).join(" · "))}${t.docs ? ` · 📄 ${t.docs}` : ""}${t.fotos ? ` · 📷 ${t.fotos}` : ""}${t.liberacion ? ` · <span class="lib ${claseLib(t.liberacion)}">${esc(t.liberacion)}</span>` : ""}</div>
         ${t.avance !== null && t.avance !== undefined ? barraAvance(t.avance) : ""}
       </div>`).join("") + (lista.length > 120 ? `<p class="suave">Mostrando 120 de ${lista.length}. Escribe para filtrar.</p>` : "") +
       (lista.length ? "" : `<div class="vacio">No hay torres que coincidan.</div>`);
@@ -340,6 +341,7 @@ async function vTorre(codigo, soloGenerales) {
     $app.innerHTML = `<div class="tarjeta">${docsHtml(t.generales, "No hay documentos generales.")}</div>`;
   } else {
     const i = t.info || {};
+    const nFotos = (hoja) => (t.fotos || []).filter((f) => f.hoja && f.hoja === hoja).length;
     const fila = (k, v) => v === undefined || v === null || v === "" ? "" : `<tr><th>${k}</th><td>${esc(v)}</td></tr>`;
     const patas = i.patas ? ["A", "B", "C", "D"].map((k) => i.patas[k] ? `${k}: ${i.patas[k]}` : "").filter(Boolean).join(" · ") : "";
     $app.innerHTML = `
@@ -350,11 +352,15 @@ async function vTorre(codigo, soloGenerales) {
           ${fila("Delta", i.delta)}${fila("Tipo de suelo", i.suelo)}${fila("Cimentación", i.cimentacion)}${fila("Por pata", patas)}
           ${fila("Cuenta en el avance", i.cuenta)}${fila("Observaciones", i.observaciones)}</table>
       </div>
+      <div class="tarjeta"><h2 style="margin-top:0">Fotos${(t.fotos || []).length ? ` (${t.fotos.length})` : ""}</h2>
+        ${(t.fotos || []).length ? `<div class="fotos" id="ultimas"></div>
+          ${t.fotos.length > 6 ? `<button class="btn sec" id="verFotos" type="button">Ver las ${t.fotos.length} fotos</button>` : ""}`
+          : `<p class="suave" style="margin:0">Todavía no hay fotos enviadas de esta torre.</p>`}</div>
       ${(t.liberaciones || []).length ? `<div class="tarjeta"><h2 style="margin-top:0">Liberación predial</h2>${t.liberaciones.map(tarjetaLib).join("")}</div>` : ""}
       <div class="tarjeta"><h2 style="margin-top:0">Avance por actividad</h2>
         ${t.avance.length ? t.avance.map((a) => `
           <div class="act">
-            <div class="entre"><span>${esc(a.actividad)}</span>${a.avance === "N/A" ? `<span class="chip">N/A</span>` : ""}</div>
+            <div class="entre"><span>${esc(a.actividad)}</span>${a.avance === "N/A" ? `<span class="chip">N/A</span>` : ""}${nFotos(a.hoja) ? `<button type="button" class="enlace-fotos" data-hoja="${esc(a.hoja)}">📷 ${nFotos(a.hoja)} foto${nFotos(a.hoja) === 1 ? "" : "s"}</button>` : ""}</div>
             ${a.avance === "N/A" ? "" : barraAvance(a.avance)}
             ${a.patas ? `<div class="suave">${esc(a.patas)}</div>` : ""}
             ${a.inicio || a.fin || a.real ? `<div class="suave" style="font-size:12px">${a.real ? `Real ${esc(a.real)} ${esc(a.unidad || "")}` : ""}${a.oferta ? ` / oferta ${esc(a.oferta)}` : ""}${a.inicio ? ` · ${fechaDMY(a.inicio)} → ${a.fin ? fechaDMY(a.fin) : "…"}` : ""}</div>` : ""}
@@ -364,8 +370,117 @@ async function vTorre(codigo, soloGenerales) {
       <div class="tarjeta"><h2 style="margin-top:0">Documentos de la torre</h2>${docsHtml(t.documentos, "No hay documentos cargados para esta torre.")}</div>
       ${t.generales.length ? `<div class="tarjeta"><h2 style="margin-top:0">Documentos generales</h2>${docsHtml(t.generales, "")}</div>` : ""}
       <div style="height:20px"></div>`;
+    if ((t.fotos || []).length) {
+      mostrarFotos(document.getElementById("ultimas"), t.fotos.slice(0, 6), t.fotos);
+      const todas = document.getElementById("verFotos");
+      if (todas) todas.onclick = () => irA(vFotos, [t.codigo, t.fotos, ""]);
+      $app.querySelectorAll("[data-hoja]").forEach((b) => (b.onclick = () => irA(vFotos, [t.codigo, t.fotos, b.dataset.hoja])));
+    }
   }
   conectarDocs();
+}
+
+// ---------------------------------------------------------------- fotos de una torre
+const GRANDES = new Map();  // últimas fotos abiertas en tamaño completo
+const pieFoto = (f) => [f.fase, f.pata ? `Pata ${f.pata}` : "", f.avance === null || f.avance === undefined ? "" : `${f.avance}%`].filter(Boolean).join(" · ");
+
+// Pinta los cuadros y pide las miniaturas de seis en seis. 'lista' es la que se recorre en el visor.
+async function mostrarFotos(caja, fotos, lista) {
+  caja.insertAdjacentHTML("beforeend", fotos.map((f) => `<button type="button" class="foto" data-foto="${esc(f.id)}" aria-label="${esc(`${f.actividad} ${pieFoto(f)} ${fechaDMY(f.fecha)}`)}">
+    ${MINIS[f.id] ? `<img src="${MINIS[f.id]}" alt="">` : `<span class="cargando">…</span>`}${f.pata ? `<span class="chip pata-chip">${esc(f.pata)}</span>` : ""}</button>`).join(""));
+  fotos.forEach((f) => (caja.querySelector(`[data-foto="${f.id}"]`).onclick = () => abrirVisor(lista, lista.indexOf(f))));
+  const faltan = fotos.filter((f) => !MINIS[f.id]);
+  for (let i = 0; i < faltan.length && caja.isConnected; i += 6) {
+    const grupo = faltan.slice(i, i + 6);
+    let r = {};
+    try { r = (await api("miniaturas", { ids: grupo.map((f) => f.id) })).imagenes; } catch { /* quedan como cuadro; igual se pueden abrir */ }
+    grupo.forEach((f) => {
+      if (r[f.id]) MINIS[f.id] = r[f.id];
+      const c = caja.querySelector(`[data-foto="${f.id}"] .cargando`);
+      if (c) c.outerHTML = MINIS[f.id] ? `<img src="${MINIS[f.id]}" alt="">` : `<span class="cargando">📷 Ver</span>`;
+    });
+  }
+}
+
+function vFotos(codigo, fotos, hoja) {
+  barra(`Fotos de ${codigo}`, S.proyecto.nombre);
+  const nombres = {};
+  fotos.forEach((f) => (nombres[f.hoja || f.actividad] = f.actividad));
+  const claves = Object.keys(nombres);
+  let elegida = claves.includes(hoja) ? hoja : "", hasta = 24;
+  $app.innerHTML = `${claves.length > 1 ? `<div class="resumen-lib" id="filtros">${[["", "Todas"], ...claves.map((k) => [k, nombres[k]])].map(([k, n]) =>
+    `<button type="button" class="lib filtro" data-k="${esc(k)}">${esc(n)} <b>${k ? fotos.filter((f) => (f.hoja || f.actividad) === k).length : fotos.length}</b></button>`).join("")}</div>` : ""}<div id="galeria"></div>`;
+  const pintarG = () => {
+    const lista = fotos.filter((f) => !elegida || (f.hoja || f.actividad) === elegida), g = document.getElementById("galeria");
+    $app.querySelectorAll("[data-k]").forEach((b) => b.classList.toggle("sel", b.dataset.k === elegida));
+    g.innerHTML = "";
+    // un bloque por fecha y actividad
+    const bloques = [];
+    lista.slice(0, hasta).forEach((f) => {
+      const k = f.fecha + "|" + f.actividad, u = bloques.find((x) => x.k === k);
+      if (u) u.l.push(f); else bloques.push({ k, l: [f] });
+    });
+    const cajas = bloques.map(({ l }) => {
+      g.insertAdjacentHTML("beforeend", `<div class="tarjeta"><div class="entre"><b>${esc(l[0].actividad)}</b><span class="suave">${fechaDMY(l[0].fecha)}</span></div>
+        <div class="suave">${esc([...new Set(l.map((f) => f.responsable))].join(", "))}</div><div class="fotos"></div></div>`);
+      return [g.lastElementChild.querySelector(".fotos"), l];
+    });
+    (async () => { for (const [caja, l] of cajas) if (caja.isConnected) await mostrarFotos(caja, l, lista); })();
+    if (lista.length > hasta) {
+      g.insertAdjacentHTML("beforeend", `<button class="btn sec" type="button" id="masFotos">Ver más (${lista.length - hasta})</button>`);
+      document.getElementById("masFotos").onclick = () => { const y = window.scrollY; hasta += 24; pintarG(); window.scrollTo(0, y); };
+    }
+  };
+  $app.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { elegida = b.dataset.k; hasta = 24; pintarG(); }));
+  pintarG();
+}
+
+// Foto a pantalla completa. El botón "atrás" del celular la cierra.
+function abrirVisor(lista, i) {
+  const v = document.createElement("div");
+  v.id = "visor"; v.setAttribute("role", "dialog"); v.setAttribute("aria-modal", "true"); v.setAttribute("aria-label", "Foto");
+  v.innerHTML = `<div class="visor-arriba"><span id="vCuenta"></span><button type="button" class="icono" id="vBajar" aria-label="Descargar">⭳</button><button type="button" class="icono" id="vCerrar" aria-label="Cerrar">✕</button></div>
+    <div class="visor-foto"><img id="vImg" alt=""><span id="vEstado"></span></div>
+    <div class="visor-pie"><button type="button" class="icono" id="vAnt" aria-label="Anterior">‹</button><div id="vTexto"></div><button type="button" class="icono" id="vSig" aria-label="Siguiente">›</button></div>`;
+  document.body.appendChild(v);
+  document.body.style.overflow = "hidden";
+  history.pushState({ visor: 1 }, "");
+  const $ = (id) => document.getElementById(id), img = $("vImg");
+  const teclas = (e) => { if (e.key === "Escape") history.back(); if (e.key === "ArrowLeft") ir(-1); if (e.key === "ArrowRight") ir(1); };
+  S.cerrarVisor = () => { S.cerrarVisor = null; v.remove(); document.body.style.overflow = ""; document.removeEventListener("keydown", teclas); };
+  document.addEventListener("keydown", teclas);
+  const ver = async () => {
+    const f = lista[i];
+    $("vCuenta").textContent = `${i + 1} de ${lista.length}`;
+    $("vAnt").disabled = i === 0; $("vSig").disabled = i === lista.length - 1;
+    $("vTexto").innerHTML = `<b>${esc(f.actividad)}</b><span>${esc([pieFoto(f), fechaDMY(f.fecha), f.responsable].filter(Boolean).join(" · "))}</span>${f.comentario ? `<span>${esc(f.comentario)}</span>` : ""}`;
+    img.alt = `${f.actividad} ${pieFoto(f)}`;
+    let src = GRANDES.get(f.id);
+    $("vBajar").disabled = !src;
+    img.src = src || MINIS[f.id] || "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+    $("vEstado").textContent = src ? "" : "Cargando foto…";
+    if (src) return;
+    let falla = "";
+    try {
+      src = (await api("fotoTorre", { id: f.id })).imagen;
+      GRANDES.set(f.id, src);
+      if (GRANDES.size > 8) GRANDES.delete(GRANDES.keys().next().value);
+    } catch (e) { falla = e.message; }
+    if (lista[i] !== f || !v.isConnected) return;  // ya pasó a otra foto
+    if (src) { img.src = src; $("vBajar").disabled = false; }
+    $("vEstado").textContent = falla;
+  };
+  const ir = (d) => { if (lista[i + d]) { i += d; ver(); } };
+  $("vAnt").onclick = () => ir(-1);
+  $("vSig").onclick = () => ir(1);
+  $("vCerrar").onclick = () => history.back();
+  $("vBajar").onclick = () => { const a = document.createElement("a"); a.href = GRANDES.get(lista[i].id); a.download = lista[i].archivo; a.click(); };
+  // deslizar con un dedo (si está ampliada con dos dedos, no cambia de foto)
+  let x0 = null;
+  v.ontouchstart = (e) => { x0 = e.touches.length === 1 && (window.visualViewport?.scale || 1) < 1.05 ? e.touches[0].clientX : null; };
+  v.ontouchend = (e) => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 60) ir(dx > 0 ? -1 : 1); };
+  $("vCerrar").focus();
+  ver();
 }
 
 // ---------------------------------------------------------------- dashboard (lo publica la Matriz)
