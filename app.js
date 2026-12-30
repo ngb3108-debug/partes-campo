@@ -341,6 +341,11 @@ async function vTorre(codigo, soloGenerales) {
     $app.innerHTML = `<div class="tarjeta">${docsHtml(t.generales, "No hay documentos generales.")}</div>`;
   } else {
     const i = t.info || {};
+    // Con 44 actividades, las que no empezaron o no aplican van resumidas (salvo que ya tengan fotos)
+    const noAplican = t.avance.filter((a) => a.avance === "N/A" && !(t.fotos || []).some((f) => f.hoja && f.hoja === a.hoja));
+    const sinIniciar = t.avance.filter((a) => a.avance !== "N/A" && !Number(a.avance) && !a.inicio && !(t.fotos || []).some((f) => f.hoja && f.hoja === a.hoja));
+    const conAvance = t.avance.filter((a) => !noAplican.includes(a) && !sinIniciar.includes(a));
+    const listaCorta = (titulo, l) => l.length ? `<p class="suave" style="margin:10px 0 0"><b>${titulo}:</b> ${l.map((a) => esc(a.actividad)).join(", ")}.</p>` : "";
     const nFotos = (hoja) => (t.fotos || []).filter((f) => f.hoja && f.hoja === hoja).length;
     const fila = (k, v) => v === undefined || v === null || v === "" ? "" : `<tr><th>${k}</th><td>${esc(v)}</td></tr>`;
     const patas = i.patas ? ["A", "B", "C", "D"].map((k) => i.patas[k] ? `${k}: ${i.patas[k]}` : "").filter(Boolean).join(" · ") : "";
@@ -358,13 +363,13 @@ async function vTorre(codigo, soloGenerales) {
           : `<p class="suave" style="margin:0">Todavía no hay fotos enviadas de esta torre.</p>`}</div>
       ${(t.liberaciones || []).length ? `<div class="tarjeta"><h2 style="margin-top:0">Liberación predial</h2>${t.liberaciones.map(tarjetaLib).join("")}</div>` : ""}
       <div class="tarjeta"><h2 style="margin-top:0">Avance por actividad</h2>
-        ${t.avance.length ? t.avance.map((a) => `
+        ${t.avance.length ? conAvance.map((a) => `
           <div class="act">
             <div class="entre"><span>${esc(a.actividad)}</span>${a.avance === "N/A" ? `<span class="chip">N/A</span>` : ""}${nFotos(a.hoja) ? `<button type="button" class="enlace-fotos" data-hoja="${esc(a.hoja)}">📷 ${nFotos(a.hoja)} foto${nFotos(a.hoja) === 1 ? "" : "s"}</button>` : ""}</div>
             ${a.avance === "N/A" ? "" : barraAvance(a.avance)}
             ${a.patas ? `<div class="suave">${esc(a.patas)}</div>` : ""}
             ${a.inicio || a.fin || a.real ? `<div class="suave" style="font-size:12px">${a.real ? `Real ${esc(a.real)} ${esc(a.unidad || "")}` : ""}${a.oferta ? ` / oferta ${esc(a.oferta)}` : ""}${a.inicio ? ` · ${fechaDMY(a.inicio)} → ${a.fin ? fechaDMY(a.fin) : "…"}` : ""}</div>` : ""}
-          </div>`).join("") : `<p class="suave">La Matriz aún no publicó el avance de esta torre.</p>`}
+          </div>`).join("") + listaCorta("Sin iniciar", sinIniciar) + listaCorta("No aplican", noAplican) : `<p class="suave">La Matriz aún no publicó el avance de esta torre.</p>`}
         ${t.publicado ? `<p class="suave" style="font-size:12px;margin-bottom:0">Actualizado desde la Matriz: ${esc(fechaHora(t.publicado))}</p>` : ""}
       </div>
       <div class="tarjeta"><h2 style="margin-top:0">Documentos de la torre</h2>${docsHtml(t.documentos, "No hay documentos cargados para esta torre.")}</div>
@@ -1058,7 +1063,7 @@ function vActividad(parteId, reg, editable, prog) {
     else if (a.modo === "pct") lineas.push(`<b>Acumulado anterior:</b> ${previo.avance ?? 0}%`);
     else lineas.push(`<b>Acumulado anterior:</b> ${r3(previo.acumulado || 0)} ${esc(u)}`);
     if (previo && previo.fecha && lineas[0].startsWith("<b>")) lineas[0] += ` <small>(${previo.fuente === "matriz" ? "Matriz" : "último registro"} ${fechaDMY(String(previo.fecha).slice(0, 10))})</small>`;
-    if (a.modo !== "pct") lineas.push(previo && previo.oferta ? `<b>Metrado de oferta:</b> ${r3(previo.oferta)} ${esc(u)}` : `<span class="suave">Sin metrado de oferta en la Matriz.</span>`);
+    if (a.modo !== "pct" || (previo && previo.oferta)) lineas.push(previo && previo.oferta ? `<b>Metrado de oferta:</b> ${r3(previo.oferta)} ${esc(u)}` : `<span class="suave">Sin metrado de oferta en la Matriz.</span>`);
     if (a.modo === "patas" && previo && previo.aplican && previo.aplican.length < 4) lineas.push(`<small>Patas que aplican: ${previo.aplican.join(", ")}</small>`);
     ref.innerHTML = lineas.join("<br>");
     prepararPatas();
@@ -1113,7 +1118,12 @@ function vActividad(parteId, reg, editable, prog) {
       calc.textContent = `Avance de hoy: +${r1(nue - ant)}%` + (oferta ? ` × ${r3(oferta)} ${a.unidad || ""} = ${inpMetrado.value} ${a.unidad || ""}` : " (sin metrado de oferta)");
     } else if (a.modo === "pct") {
       calculo.anterior = previo ? num(previo.avance) : null;
-      if (inpAvance.value !== "" && calculo.anterior != null) calc.textContent = `Avance de hoy: +${r1(Number(inpAvance.value) - calculo.anterior)}%`;
+      inpMetrado.value = "";
+      if (inpAvance.value !== "") {
+        const hoyP = r1(Number(inpAvance.value) - (calculo.anterior || 0));
+        if (oferta) inpMetrado.value = Math.max(0, r3(hoyP / 100 * oferta));
+        if (calculo.anterior != null || oferta) calc.textContent = `Avance de hoy: ${hoyP < 0 ? "" : "+"}${hoyP}%` + (oferta ? ` × ${r3(oferta)} ${a.unidad || ""} = ${inpMetrado.value} ${a.unidad || ""}` : "");
+      }
     } else {
       const acum = (previo && previo.acumulado) || 0, hoyM = num(inpMetrado.value) || 0;
       calculo.anterior = oferta ? r1(acum / oferta * 100) : null;
@@ -1154,7 +1164,7 @@ function vActividad(parteId, reg, editable, prog) {
       torre, actividad: a,
       cuerpo: {
         torre: torre?.codigo, actividad: selAct.value, fase, prog_id: r.prog_id || "",
-        metrado: a && a.modo === "pct" ? "" : inpMetrado.value, avance_pct: inpAvance.value, avance_anterior: calculo.anterior ?? "",
+        metrado: inpMetrado.value, avance_pct: inpAvance.value, avance_anterior: calculo.anterior ?? "",
         comentario: document.getElementById("coment").value,
         ...(bloque.hidden ? {} : {
           patas: Object.fromEntries(PATAS.map((k) => [k, aplican().includes(k) ? bloque.querySelector(`[data-pct="${k}"]`).value || "0" : ""])),
