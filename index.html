@@ -8,7 +8,14 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=12">
+<script>
+// Tema y color antes de pintar, para que no parpadee en claro
+try {
+  var t = localStorage.getItem("tema") || "auto", r = document.documentElement;
+  if (t === "oscuro" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches)) r.dataset.tema = "oscuro";
+} catch (e) {}
+</script>
+<link rel="stylesheet" href="app.css?v=13">
 </head>
 <body>
 <header id="barra">
@@ -20,8 +27,8 @@
 </header>
 <main id="app"></main>
 <div id="aviso" role="status"></div>
-<div id="version" style="text-align:right;padding:0 8px 6px;margin-top:-24px;font-size:11px;color:#9aa3ad">versión 6.6</div>
-<script src="config.js?v=12"></script>
-<script src="app.js?v=12"></script>
+<div id="version">versión 7.0</div>
+<script src="config.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

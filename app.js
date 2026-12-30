@@ -50,11 +50,11 @@ function barra(titulo, sub = "", atras = true) {
   document.getElementById("subtitulo").textContent = sub;
   document.getElementById("btnAtras").hidden = !atras || S.pila.length < 2;
   document.getElementById("btnMenu").hidden = !S.yo;
-  document.getElementById("btnConfig").hidden = atras || !S.yo?.admin;
+  document.getElementById("btnConfig").hidden = atras || !S.yo;
 }
 
 // ---------------------------------------------------------------- logo y títulos (se cambian en ⚙ Configuración)
-const APA_BASE = { proyecto: "", titulo: "Registro diario de campo", subtitulo: "Líneas de transmisión", logo_barra: true, logo_id: "", logo: "" };
+const APA_BASE = { proyecto: "", titulo: "Registro diario de campo", subtitulo: "Líneas de transmisión", logo_barra: true, logo_id: "", logo: "", color: "#14324f" };
 const ICONO_TORRE = `<svg class="ic-torre" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 22 11 2h2l4 20M4 7h16M5.5 12h13M8.2 16l7.6 5M15.8 16l-7.6 5M9.2 12l5.6 4M14.8 12l-5.6 4M4 7v2M20 7v2M5.5 12v2M18.5 12v2"/></svg>`;
 const urlDe = (codigo) => Object.entries(window.PROYECTOS || {}).find(([k]) => k.toUpperCase() === String(codigo || "").trim().toUpperCase())?.[1];
 const logoDe = (a) => a.logo || "logo.png";
@@ -68,8 +68,33 @@ function usarApariencia(a, url) {
   try { localStorage.setItem("apariencia:" + url, JSON.stringify(a)); } catch { /* sin espacio: se vuelve a pedir la próxima vez */ }
   mostrarApariencia();
 }
+// Color de la barra: el texto pasa a negro o blanco según cuál se lea mejor
+const esColor = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
+function textoSobre(c) {
+  const l = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const lum = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.0585 ? "#ffffff" : "#111820";
+}
+function pintarBarra(c) {
+  if (!esColor(c)) c = APA_BASE.color;
+  document.documentElement.style.setProperty("--barra", c);
+  document.documentElement.style.setProperty("--barra-texto", textoSobre(c));
+  document.querySelector('meta[name="theme-color"]').content = c;
+}
+// Tema claro / oscuro: lo elige cada usuario y queda en su celular
+const temaElegido = () => { try { return localStorage.getItem("tema") || "auto"; } catch { return "auto"; } };
+const sistemaOscuro = window.matchMedia("(prefers-color-scheme: dark)");
+function aplicarTema() {
+  const t = temaElegido();
+  if (t === "oscuro" || (t === "auto" && sistemaOscuro.matches)) document.documentElement.dataset.tema = "oscuro";
+  else delete document.documentElement.dataset.tema;
+}
+sistemaOscuro.addEventListener?.("change", aplicarTema);
+aplicarTema();
+
 // Pinta el logo y los títulos en la barra y, si está abierta, en la pantalla de ingreso (sin tocar lo que se está escribiendo)
 function mostrarApariencia() {
+  pintarBarra(APA.color);
   const barraLogo = document.getElementById("logoBarra");
   barraLogo.hidden = !APA.logo_barra || !S.yo;
   if (barraLogo.getAttribute("src") !== logoDe(APA)) barraLogo.src = logoDe(APA);
@@ -165,7 +190,7 @@ async function cargarCatalogos() {
   S.cat.listas = S.cat.listas || {};
 }
 
-// ---------------------------------------------------------------- configuración (solo administradores)
+// ---------------------------------------------------------------- configuración (tema: todos; apariencia: administradores)
 // Reduce la imagen elegida y la pasa a PNG, para conservar el fondo transparente
 async function prepararLogo(archivo) {
   const url = URL.createObjectURL(archivo);
@@ -180,14 +205,28 @@ async function prepararLogo(archivo) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+const COLORES_BARRA = [["#14324f", "Azul"], ["#0f5c4d", "Verde"], ["#7a1f2b", "Vino"], ["#8a3b12", "Terracota"], ["#4a3578", "Morado"], ["#2b3138", "Gris oscuro"], ["#f2a900", "Ámbar"], ["#ffffff", "Blanco"]];
 function vConfig() {
-  barra("Configuración", "Logo y títulos de la app");
+  const admin = !!S.yo.admin;
+  barra("Configuración", admin ? "Tema, logo, títulos y color" : "Tema de la app");
   document.getElementById("btnConfig").hidden = true;
+  const temas = [["auto", "Automático"], ["claro", "Claro"], ["oscuro", "Oscuro"]];
+  $app.innerHTML = `<div class="tarjeta"><h2 style="margin:0 0 8px">Tema en este celular</h2>
+    <div class="segmento" id="temas">${temas.map(([k, t]) => `<button type="button" data-tema-op="${k}">${t}</button>`).join("")}</div>
+    <p class="suave" style="margin:8px 0 0">Automático sigue el modo claro u oscuro de tu celular. No cambia el de los demás usuarios.</p></div>
+    <div id="soloAdmin"></div>`;
+  const marcar = () => document.querySelectorAll("[data-tema-op]").forEach((x) => { const si = x.dataset.temaOp === temaElegido(); x.classList.toggle("activo", si); x.setAttribute("aria-pressed", si); });
+  document.querySelectorAll("[data-tema-op]").forEach((x) => (x.onclick = () => { try { localStorage.setItem("tema", x.dataset.temaOp); } catch {} aplicarTema(); marcar(); }));
+  marcar();
+  if (admin) configAdmin(document.getElementById("soloAdmin"));
+}
+
+function configAdmin(zona) {
   const a = { ...APA };
   let logoNuevo = "", quitar = false;
-  $app.innerHTML = `
+  zona.innerHTML = `
     <form id="fc">
-      <h2>Vista previa</h2>
+      <h2>Apariencia para todos</h2>
       <div class="previa">
         <div class="previa-barra"><img id="pvBarra" alt=""><b id="pvProyecto"></b></div>
         <div class="logo"><img id="pvLogo" alt="Vista previa del logo"><h2 id="pvTitulo"></h2><p class="suave" id="pvSub"></p></div>
@@ -207,12 +246,21 @@ function vConfig() {
         <label>Título de la pantalla de ingreso</label><input name="titulo" maxlength="80" value="${esc(a.titulo)}">
         <label>Subtítulo</label><input name="subtitulo" maxlength="80" value="${esc(a.subtitulo)}">
       </div>
+      <div class="tarjeta">
+        <label style="margin-top:0">Color de la barra de título</label>
+        <div class="colores">${COLORES_BARRA.map(([c, n]) => `<button type="button" data-color="${c}" style="background:${c}" title="${n}" aria-label="${n}"></button>`).join("")}
+          <input type="color" name="color" value="${esc(esColor(a.color) ? a.color : APA_BASE.color)}" aria-label="Otro color"></div>
+        <p class="suave" style="margin:8px 0 0">El último recuadro permite elegir cualquier otro color.</p>
+      </div>
       <button class="btn" type="submit">Guardar para todos</button>
       <p class="suave" style="text-align:center">Los demás celulares lo verán al abrir la app.</p>
     </form>`;
   const f = document.getElementById("fc"), $ = (id) => document.getElementById(id);
   const previa = () => {
     const src = logoNuevo || (quitar ? "logo.png" : logoDe(a));
+    const pb = zona.querySelector(".previa-barra");
+    pb.style.background = f.color.value; pb.style.color = textoSobre(f.color.value);
+    zona.querySelectorAll("[data-color]").forEach((x) => x.classList.toggle("activo", x.dataset.color === f.color.value));
     $("pvLogo").src = src; $("pvBarra").src = src;
     $("pvBarra").hidden = !f.logo_barra.checked;
     $("pvProyecto").textContent = f.proyecto.value;
@@ -221,6 +269,7 @@ function vConfig() {
     $("quitarLogo").disabled = !logoNuevo && (quitar || !a.logo);
   };
   f.oninput = previa;
+  zona.querySelectorAll("[data-color]").forEach((x) => (x.onclick = () => { f.color.value = x.dataset.color; previa(); }));
   previa();
   $("elegirLogo").onclick = () => $("archivoLogo").click();
   $("quitarLogo").onclick = () => { logoNuevo = ""; quitar = true; previa(); };
@@ -234,7 +283,7 @@ function vConfig() {
     const btn = f.querySelector("[type=submit]"); btn.disabled = true; btn.textContent = "Guardando…";
     try {
       const r = await api("guardarApariencia", { proyecto: f.proyecto.value, titulo: f.titulo.value, subtitulo: f.subtitulo.value,
-        logo_barra: f.logo_barra.checked, logo: logoNuevo, quitar_logo: quitar, version: a.logo ? a.logo_id : "" });
+        logo_barra: f.logo_barra.checked, color: f.color.value, logo: logoNuevo, quitar_logo: quitar, version: a.logo ? a.logo_id : "" });
       usarApariencia(unirApariencia(r.apariencia, a), S.url);
       S.proyecto.nombre = r.apariencia.proyecto;
       aviso("Cambios guardados");
@@ -245,30 +294,31 @@ function vConfig() {
 
 // ---------------------------------------------------------------- inicio
 async function vInicio() {
-  barra(S.proyecto.nombre, S.yo.nombre, false);
+  const sup = !!S.yo.supervision;
+  barra(S.proyecto.nombre, S.yo.nombre + (sup ? " · Supervisión" : ""), false);
   $app.innerHTML = `<p class="vacio">Cargando…</p>`;
   let partes = [];
   try { partes = (await api("partes")).partes; } catch (e) { aviso(e.message, true); }
   $app.innerHTML = `
     ${seccionesInicio("partes")}
-    <h2>Mis partes diarios</h2>
-    ${partes.length ? "" : `<div class="vacio">Aún no tienes partes. Crea el de hoy con el botón de abajo.</div>`}
+    <h2>${sup ? "Partes enviados" : "Mis partes diarios"}</h2>
+    ${partes.length ? "" : `<div class="vacio">${sup ? "Todavía no hay partes enviados." : "Aún no tienes partes. Crea el de hoy con el botón de abajo."}</div>`}
     ${partes.map((p) => `
       <div class="tarjeta click" data-id="${p.id}">
         <div class="entre"><strong>${esc(fechaLarga(p.fecha))}</strong><span class="chip ${esc(p.estado)}">${esc(p.estado)}</span></div>
-        <div class="suave">${esc(p.frente || "Sin frente")} · ${p.n_actividades} actividad(es)</div>
+        <div class="suave">${sup ? `${esc(p.responsable)} · ` : ""}${esc(p.frente || "Sin frente")} · ${p.n_actividades} actividad(es)${p.horas ? ` · <span style="color:var(--error)">${esc(p.horas)} h paralizadas</span>` : ""}</div>
         <div class="suave" style="font-size:12px">${esc(p.codigo)}</div>
       </div>`).join("")}
-    <button class="btn ambar flotante" id="nuevo">+ Nuevo parte</button>`;
+    ${sup ? "" : `<button class="btn ambar flotante" id="nuevo">+ Nuevo parte</button>`}`;
   $app.querySelectorAll("[data-id]").forEach((el) => (el.onclick = () => irA(vParte, [el.dataset.id, "actividades"])));
-  document.getElementById("nuevo").onclick = () => irA(vCabecera, [null]);
+  if (!sup) document.getElementById("nuevo").onclick = () => irA(vCabecera, [null]);
   conectarSecciones();
 }
 
 // Pestañas de la pantalla principal
 const SECCIONES = [["partes", "📋", "Mis partes"], ["torres", ICONO_TORRE, "Torres"], ["liberaciones", "📑", "Liberaciones"], ["gestion", "📚", "Gestión"], ["dashboard", "📊", "Dashboard"]];
 const seccionesInicio = (activa) => `<div class="segmento secciones">${SECCIONES.map(([id, ic, tx]) =>
-  `<button type="button" data-sec="${id}" class="${activa === id ? "activo" : ""}"><span>${ic}</span>${tx}</button>`).join("")}</div>`;
+  `<button type="button" data-sec="${id}" class="${activa === id ? "activo" : ""}"><span>${ic}</span>${id === "partes" && S.yo.supervision ? "Partes" : tx}</button>`).join("")}</div>`;
 function conectarSecciones() {
   $app.querySelectorAll("[data-sec]").forEach((b) => (b.onclick = () => {
     const v = { torres: vTorres, liberaciones: vLiberaciones, gestion: vGestion, dashboard: vDashboard }[b.dataset.sec] || vInicio;
@@ -703,24 +753,61 @@ function formCabecera(p) {
   return `
     <label>Fecha</label><input type="date" name="fecha" value="${esc(p.fecha || hoy())}" max="${hoy()}" ${p.id ? "disabled" : ""}>
     <label>Frente / cuadrilla</label><select name="frente">${opciones(L.frente, p.frente)}</select>
-    <div class="fila">
-      <div><label>Clima mañana</label><select name="clima_manana">${opciones(L.clima, p.clima_manana)}</select></div>
-      <div><label>Clima tarde</label><select name="clima_tarde">${opciones(L.clima, p.clima_tarde)}</select></div>
-    </div>
-    <label>¿Hubo incidencias o paralizaciones?</label>
+    <label>¿Hubo paralizaciones u otras incidencias?</label>
     <div class="segmento" id="hubo">
       <label class="radio ${hubo === "No" ? "activo" : ""}"><input type="radio" name="hubo_incidencias" value="No" ${hubo === "No" ? "checked" : ""}> No</label>
       <label class="radio ${hubo === "Sí" ? "activo" : ""}"><input type="radio" name="hubo_incidencias" value="Sí" ${hubo === "Sí" ? "checked" : ""}> Sí</label>
     </div>
     <div id="bloqueInc" ${hubo === "Sí" ? "" : "hidden"}>
-      <div class="fila">
-        <div><label>Hora de inicio</label><input type="time" name="inc_inicio" value="${esc(p.inc_inicio || "")}"></div>
-        <div><label>Hora de fin</label><input type="time" name="inc_fin" value="${esc(p.inc_fin || "")}"></div>
-      </div>
-      <label>¿Qué pasó?</label><textarea name="incidencias" placeholder="Lluvia, tormenta eléctrica, accidente, falta de materiales, conflicto social…">${esc(p.incidencias)}</textarea>
+      <div id="listaParal"></div>
+      <button type="button" class="btn sec mini" id="masParal" style="margin-top:10px">+ Agregar otra paralización</button>
       <div id="fotosInc"></div>
     </div>
     <label>Observaciones</label><textarea name="observaciones">${esc(p.observaciones)}</textarea>`;
+}
+
+const horasEntre = (a, b) => {
+  if (!a || !b) return 0;
+  const m = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  let x = m(b) - m(a); if (x < 0) x += 1440;
+  return Math.round(x / 60 * 100) / 100;
+};
+const OTRO = "Otro (especificar)";
+function filaParal(x = {}) {
+  const motivos = S.cat.listas.motivo || [];
+  const otro = !!x.motivo && !motivos.includes(x.motivo);
+  return `<div class="paral">
+    <div class="entre"><span class="horas"></span><button class="quitar" type="button" aria-label="Quitar paralización">×</button></div>
+    <label style="margin-top:0">Motivo</label>
+    <select class="p-motivo"><option value="">— Elegir —</option>${motivos.map((m) => `<option ${m === x.motivo ? "selected" : ""}>${esc(m)}</option>`).join("")}
+      <option value="*" ${otro ? "selected" : ""}>${OTRO}</option></select>
+    <input class="p-otro" maxlength="80" placeholder="Especifica el motivo" aria-label="Especifica el motivo" style="margin-top:8px" value="${esc(otro ? x.motivo : "")}" ${otro ? "" : "hidden"}>
+    <div class="fila"><div><label>Desde</label><input type="time" class="p-ini" value="${esc(x.inicio || "")}"></div>
+      <div><label>Hasta</label><input type="time" class="p-fin" value="${esc(x.fin || "")}"></div></div>
+    <div class="fila"><div><label>Torre (opcional)</label><input class="p-torre" list="torresInc" autocapitalize="characters" placeholder="Todo el frente" value="${esc(x.torre || "")}"></div>
+      <div><label>Personal parado</label><input type="number" class="p-personal" inputmode="numeric" min="0" value="${esc(x.personal ?? "")}"></div></div>
+    <label>Comentario</label><textarea class="p-coment" placeholder="Qué trabajo se detuvo y qué se hizo">${esc(x.comentario || "")}</textarea></div>`;
+}
+const leerParal = (form) => [...form.querySelectorAll(".paral")].map((el) => {
+  const v = (c) => el.querySelector(c).value.trim();
+  return { motivo: v(".p-motivo") === "*" ? v(".p-otro") : v(".p-motivo"), otro: v(".p-motivo") === "*", inicio: v(".p-ini"), fin: v(".p-fin"),
+    torre: v(".p-torre").toUpperCase(), personal: v(".p-personal"), comentario: v(".p-coment") };
+});
+// Datos del formulario; devuelve null (y avisa) si falta algo
+function leerCabecera(form) {
+  const d = { hubo_incidencias: form.querySelector('[name="hubo_incidencias"]:checked')?.value || "", frente: form.frente.value,
+    observaciones: form.observaciones.value, fecha: form.fecha.value, paralizaciones: [] };
+  const falta = (t) => { aviso(t, true); return null; };
+  if (!d.hubo_incidencias) return falta("Indica si hubo paralizaciones o incidencias.");
+  if (d.hubo_incidencias === "No") return d;
+  d.paralizaciones = leerParal(form);
+  if (!d.paralizaciones.length) return falta("Agrega la paralización.");
+  for (const x of d.paralizaciones) {
+    if (!x.motivo) return falta(x.otro ? "Especifica el motivo de la paralización." : "Elige el motivo de la paralización.");
+    if (!x.inicio || !x.fin) return falta("Escribe desde y hasta qué hora fue la paralización.");
+    if (x.inicio === x.fin) return falta("La hora de inicio y la de fin no pueden ser iguales.");
+  }
+  return d;
 }
 
 // Activa el Sí / No de incidencias y las fotos de la incidencia (solo cuando el parte ya existe)
@@ -729,9 +816,25 @@ function conectarIncidencias(form, p, editable) {
   form.querySelectorAll('[name="hubo_incidencias"]').forEach((r) => (r.onchange = () => {
     form.querySelectorAll("#hubo .radio").forEach((l) => l.classList.toggle("activo", l.querySelector("input").checked));
     bloque.hidden = r.value !== "Sí" || !r.checked;
+    if (!bloque.hidden && !lista.children.length) agregar();
   }));
+  const lista = form.querySelector("#listaParal");
+  bloque.insertAdjacentHTML("beforeend", `<datalist id="torresInc">${S.cat.torres.map((t) => `<option value="${esc(t.codigo)}">`).join("")}</datalist>`);
+  const agregar = (x) => {
+    lista.insertAdjacentHTML("beforeend", filaParal(x));
+    const el = lista.lastElementChild, q = (c) => el.querySelector(c);
+    const horas = () => { const h = horasEntre(q(".p-ini").value, q(".p-fin").value), n = Number(q(".p-personal").value) || 0;
+      q(".horas").textContent = h ? `${h} h paralizadas${n ? ` · ${r1(h * n)} HH` : ""}` : "Paralización"; };
+    q(".p-motivo").onchange = (e) => { q(".p-otro").hidden = e.target.value !== "*"; if (e.target.value === "*") q(".p-otro").focus(); };
+    el.addEventListener("input", horas); horas();
+    q(".quitar").onclick = () => { el.remove(); if (!lista.children.length) agregar(); };
+    if (!editable) q(".quitar").hidden = true;
+  };
+  (p?.paralizaciones || []).forEach(agregar);
+  const mas = form.querySelector("#masParal");
+  mas.hidden = !editable; mas.onclick = () => agregar();
   const caja = form.querySelector("#fotosInc");
-  if (!p || !p.id) { caja.innerHTML = `<p class="suave">Después de crear el parte podrás cargar las fotos de la incidencia (son obligatorias).</p>`; return; }
+  if (!p || !p.id) { caja.innerHTML = `<p class="suave">Después de crear el parte podrás cargar las fotos (al menos una es obligatoria).</p>`; return; }
   let fotos = (p.fotos_incidencia || []).map((f) => ({ ...f, src: MINIS[f.id] || "" }));
   const pintarF = () => {
     caja.innerHTML = `<label>Registro fotográfico (obligatorio)</label><div class="fotos">${fotos.map((f, i) => `
@@ -739,7 +842,7 @@ function conectarIncidencias(form, p, editable) {
         ${f.subiendo ? `<div class="cargando">Subiendo…</div>` : ""}
         ${editable && f.id ? `<button class="x" data-fi="${i}" type="button">✕</button>` : ""}</div>`).join("") ||
       `<p class="suave" style="grid-column:1/-1">Sin fotos todavía.</p>`}</div>
-      ${editable ? `<input type="file" id="galInc" accept="image/*" multiple hidden><button class="btn sec" id="bInc" type="button">🖼 Cargar fotos de la incidencia</button>` : ""}`;
+      ${editable ? `<input type="file" id="galInc" accept="image/*" multiple hidden><button class="btn sec" id="bInc" type="button">🖼 Cargar fotos de la paralización</button>` : ""}`;
     caja.querySelectorAll("[data-fi]").forEach((b) => (b.onclick = async () => {
       const f = fotos[Number(b.dataset.fi)];
       if (!confirm("¿Eliminar esta foto?")) return;
@@ -778,15 +881,15 @@ function vCabecera(parte) {
   conectarIncidencias(form, null, true);
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(e.target));
-    if (!d.hubo_incidencias) return aviso("Indica si hubo incidencias o paralizaciones.", true);
+    const d = leerCabecera(e.target);
+    if (!d) return;
     try {
       const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Creando…";
       const r = await api("crearParte", d);
       S.pila.pop();
       irA(vParte, [r.parte.id, d.hubo_incidencias === "Sí" ? "cabecera" : "actividades"]);
-      aviso(d.hubo_incidencias === "Sí" ? "Parte creado. Carga las fotos de la incidencia." : "Parte creado");
-    } catch (err) { aviso(err.message, true); }
+      aviso(d.hubo_incidencias === "Sí" ? "Parte creado. Carga las fotos de la paralización." : "Parte creado");
+    } catch (err) { aviso(err.message, true); const b = e.target.querySelector("button[type=submit]"); b.disabled = false; b.textContent = "Crear parte y registrar avances"; }
   };
 }
 
@@ -795,13 +898,13 @@ async function vParte(id, pestaña) {
   $app.innerHTML = `<p class="vacio">Cargando…</p>`;
   let p;
   try { p = (await api("verParte", { id })).parte; } catch (e) { aviso(e.message, true); return; }
-  const editable = p.estado === "Borrador";
+  const editable = p.estado === "Borrador" && !S.yo.supervision;
   barra(fechaLarga(p.fecha), p.codigo);
   const tabs = [["actividades", `Actividades (${p.registros.length})`], ["programacion", `Programación (${p.programacion.length})`],
-    ["recursos", "Personal y equipos"], ["cabecera", "Clima e incidencias"]];
+    ["recursos", "Personal y equipos"], ["cabecera", `Incidencias${p.paralizaciones.length ? ` (${p.paralizaciones.length})` : ""}`]];
   $app.innerHTML = `
     <div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${k === pestaña ? "activo" : ""}">${t}</button>`).join("")}</div>
-    ${editable ? "" : `<div class="tarjeta suave">Este parte ya fue <b>${esc(p.estado.toLowerCase())}</b>; solo se puede consultar.</div>`}
+    ${S.yo.supervision ? `<div class="tarjeta suave">Parte de <b>${esc(p.responsable)}</b> · solo consulta.</div>` : editable ? "" : `<div class="tarjeta suave">Este parte ya fue <b>${esc(p.estado.toLowerCase())}</b>; solo se puede consultar.</div>`}
     <div id="contenido"></div>
     ${editable ? `<button class="btn ambar flotante" id="enviar">Enviar parte</button>` : ""}`;
   $app.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.pila[S.pila.length - 1].args = [id, b.dataset.tab]; pintar(); }));
@@ -816,9 +919,9 @@ async function vParte(id, pestaña) {
     if (soloProg && !p.programacion.length) return aviso("Registra al menos un avance o la programación de mañana.", true);
     const sinFoto = p.registros.find((r) => (r.patas_hoy || []).some((k) => !r.fotos.some((f) => f.pata === k)));
     if (sinFoto) return aviso(`${sinFoto.torre} · ${nombreAct(sinFoto)}: falta la foto de alguna pata trabajada.`, true);
-    if (!p.hubo_incidencias) return aviso("Indica en «Clima e incidencias» si hubo incidencias o paralizaciones.", true);
-    if (p.hubo_incidencias === "Sí" && (!p.inc_inicio || !p.inc_fin || !p.fotos_incidencia.length))
-      return aviso("Completa la incidencia: hora de inicio, hora de fin y al menos una foto.", true);
+    if (!p.hubo_incidencias) return aviso("Indica en «Incidencias» si hubo incidencias o paralizaciones.", true);
+    if (p.hubo_incidencias === "Sí" && (!p.paralizaciones.length || p.paralizaciones.some((x) => !x.motivo || !x.inicio || !x.fin) || !p.fotos_incidencia.length))
+      return aviso("Completa la paralización: motivo, horas y al menos una foto.", true);
     if (soloProg) {
       if (!confirm("No hay avance reportado en este parte.\n¿Seguro que quieres enviar SOLO la programación de mañana?")) return;
     } else {
@@ -850,20 +953,19 @@ function pestañaActividades(c, p, editable) {
 
 function pestañaCabecera(c, p, editable) {
   c.innerHTML = `<form class="tarjeta" id="f">${formCabecera(p)}
-    ${p.horas_paralizadas ? `<p class="suave">Horas paralizadas: <b>${esc(p.horas_paralizadas)}</b></p>` : ""}
+    ${p.horas_paralizadas ? `<p class="suave">Total de horas paralizadas: <b>${esc(p.horas_paralizadas)}</b></p>` : ""}
     ${editable ? `<button class="btn" type="submit" style="margin-bottom:60px">Guardar cambios</button>` : ""}</form>`;
   const form = document.getElementById("f");
   conectarIncidencias(form, p, editable);
   if (!editable) c.querySelectorAll("input,select,textarea").forEach((e) => (e.disabled = true));
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(e.target));
-    if (!d.hubo_incidencias) return aviso("Indica si hubo incidencias o paralizaciones.", true);
-    if (d.hubo_incidencias === "Sí" && (!d.inc_inicio || !d.inc_fin)) return aviso("Escribe la hora de inicio y de fin.", true);
+    const d = leerCabecera(e.target);
+    if (!d) return;
     try {
       const r = await api("editarParte", { id: p.id, ...d });
       Object.assign(p, r.parte, { fotos_incidencia: p.fotos_incidencia });
-      aviso(d.hubo_incidencias === "Sí" && !(p.fotos_incidencia || []).length ? "Guardado. Falta cargar al menos una foto de la incidencia." : "Guardado",
+      aviso(d.hubo_incidencias === "Sí" && !(p.fotos_incidencia || []).length ? "Guardado. Falta cargar al menos una foto de la paralización." : "Guardado",
         d.hubo_incidencias === "Sí" && !(p.fotos_incidencia || []).length);
     } catch (err) { aviso(err.message, true); }
   };
